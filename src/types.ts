@@ -15,6 +15,10 @@ export interface ProductDraft {
   category: string;
   spec: string;
   unitPrice: number;
+  purchasePrice: number;
+  supplier: string;
+  salePrice: number;
+  customer: string;
   priceNote: string;
   source: LookupSourceType;
   imageUrl?: string;
@@ -30,6 +34,10 @@ export interface ProductItem {
   category: string;
   spec: string;
   unitPrice: number;
+  purchasePrice: number;
+  supplier: string;
+  salePrice: number;
+  customer: string;
   currency: 'KRW';
   source: LookupSourceType;
   createdAt?: unknown;
@@ -46,26 +54,14 @@ export interface LedgerEntry {
   spec: string;
   txType: TransactionType;
   unitPrice: number;
+  purchasePrice: number;
+  supplier: string;
+  salePrice: number;
+  customer: string;
   quantity: number;
   totalAmount: number;
   memo: string;
   occurredDate: string;
   createdAt?: unknown;
   updatedAt?: unknown;
-}
-
-export interface PendingDraftItem {
-  localId: string;
-  barcode: string;
-  productName: string;
-  brand: string;
-  category: string;
-  spec: string;
-  txType: TransactionType;
-  unitPrice: number;
-  quantity: number;
-  totalAmount: number;
-  memo: string;
-  occurredDate: string;
-  source: LookupSourceType;
 }

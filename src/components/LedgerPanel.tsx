@@ -18,12 +18,16 @@ interface LedgerPanelProps {
   onUpdateEntry: (
     entryId: string,
     updates: {
+      barcode: string;
       productName: string;
       brand: string;
       category: string;
       spec: string;
       txType: TransactionType;
-      unitPrice: number;
+      purchasePrice: number;
+      supplier: string;
+      salePrice: number;
+      customer: string;
       quantity: number;
       memo: string;
       occurredDate: string;
@@ -62,12 +66,16 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
   const [filterType, setFilterType] = useState<'all' | TransactionType>('all');
   const [editingEntry, setEditingEntry] = useState<LedgerEntry | null>(null);
   const [editForm, setEditForm] = useState<{
+    barcode: string;
     productName: string;
     brand: string;
     category: string;
     spec: string;
     txType: TransactionType;
-    unitPrice: string;
+    purchasePrice: string;
+    supplier: string;
+    salePrice: string;
+    customer: string;
     quantity: number;
     memo: string;
     occurredDate: string;
@@ -82,6 +90,8 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
       return (
         item.productName.toLowerCase().includes(q) ||
         item.barcode.toLowerCase().includes(q) ||
+        item.supplier.toLowerCase().includes(q) ||
+        item.customer.toLowerCase().includes(q) ||
         item.brand.toLowerCase().includes(q) ||
         item.memo.toLowerCase().includes(q)
       );
@@ -109,12 +119,16 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
   const handleOpenEdit = (entry: LedgerEntry) => {
     setEditingEntry(entry);
     setEditForm({
+      barcode: entry.barcode,
       productName: entry.productName,
       brand: entry.brand,
       category: entry.category,
       spec: entry.spec,
       txType: entry.txType,
-      unitPrice: String(entry.unitPrice),
+      purchasePrice: String(entry.purchasePrice),
+      supplier: entry.supplier,
+      salePrice: String(entry.salePrice),
+      customer: entry.customer,
       quantity: entry.quantity,
       memo: entry.memo,
       occurredDate: entry.occurredDate,
@@ -127,12 +141,16 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
     setIsSavingEdit(true);
     try {
       await onUpdateEntry(editingEntry.id, {
+        barcode: editForm.barcode,
         productName: editForm.productName,
         brand: editForm.brand,
         category: editForm.category,
         spec: editForm.spec,
         txType: editForm.txType,
-        unitPrice: Number(editForm.unitPrice.replace(/[^0-9]/g, '')) || 0,
+        purchasePrice: Number(editForm.purchasePrice.replace(/[^0-9]/g, '')) || 0,
+        supplier: editForm.supplier,
+        salePrice: Number(editForm.salePrice.replace(/[^0-9]/g, '')) || 0,
+        customer: editForm.customer,
         quantity: Math.max(1, editForm.quantity),
         memo: editForm.memo,
         occurredDate: editForm.occurredDate,
@@ -146,7 +164,22 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
 
   const handleExportCsv = () => {
     if (filtered.length === 0) return;
-    const headers = ['날짜', '구분', '바코드', '제품명', '브랜드', '규격', '단가(원)', '수량', '합계(원)', '메모'];
+    const headers = [
+      '날짜',
+      '구분',
+      '바코드번호',
+      '제품명',
+      '브랜드',
+      '규격',
+      '매입가(원)',
+      '매입처',
+      '매출가(원)',
+      '매출처',
+      '적용단가(원)',
+      '수량',
+      '합계(원)',
+      '메모',
+    ];
     const escapeCell = (val: string | number) => `"${String(val).replace(/"/g, '""')}"`;
     const rows = filtered.map((r) => [
       r.occurredDate,
@@ -155,6 +188,10 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
       r.productName,
       r.brand,
       r.spec,
+      r.purchasePrice,
+      r.supplier,
+      r.salePrice,
+      r.customer,
       r.unitPrice,
       r.quantity,
       r.totalAmount,
@@ -220,7 +257,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="제품명, 바코드, 메모 검색"
+                placeholder="바코드, 제품명, 매입처, 매출처 검색"
                 className="w-full min-h-[40px] pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white"
               />
             </div>
@@ -263,7 +300,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
               Google 로그인 후 내 장부를 실시간으로 저장하고 관리할 수 있습니다
             </p>
             <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
-              스마트폰에서 찍은 바코드 기록과 PC 화면의 장부 내역이 자동으로 동기화됩니다.
+              스마트폰에서 찍은 바코드 번호와 매입가·매입처, 매출가·매출처가 실시간으로 동기화됩니다.
             </p>
             <button
               type="button"
@@ -293,7 +330,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
             </p>
             <p className="text-xs text-slate-500">
               {entries.length === 0
-                ? '바코드를 스캔해 제품과 가격을 확인한 뒤 장부에 업로드해 보세요.'
+                ? '바코드를 스캔해 제품과 매입·매출 가격을 입력한 뒤 장부에 업로드해 보세요.'
                 : '다른 검색어나 필터를 선택해 보세요.'}
             </p>
             {entries.length === 0 && onGoToScan && (
@@ -312,20 +349,27 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
             <div className="md:hidden divide-y divide-slate-100">
               {filtered.map((entry) => (
                 <div key={entry.id} className="p-4 flex items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500 mb-0.5 flex-wrap">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-1.5 text-xs text-slate-500 flex-wrap">
                       <span className={`font-semibold ${txTypeColor(entry.txType)}`}>
                         {txTypeText(entry.txType)}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums">{entry.occurredDate}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums">{entry.barcode}</span>
+                      <span className="font-mono tabular-nums text-slate-800 font-medium">
+                        {entry.barcode}
+                      </span>
                     </div>
                     <p className="text-sm font-semibold text-slate-900 truncate">
                       {entry.productName}
                     </p>
-                    <p className="text-xs text-slate-500 mt-0.5 truncate">
+                    <p className="text-xs text-slate-600 font-mono tabular-nums truncate">
+                      매입 {formatKRW(entry.purchasePrice)}
+                      {entry.supplier ? `(${entry.supplier})` : ''} · 매출 {formatKRW(entry.salePrice)}
+                      {entry.customer ? `(${entry.customer})` : ''}
+                    </p>
+                    <p className="text-xs text-slate-500 truncate">
                       {formatKRW(entry.unitPrice)} × {entry.quantity}개
                       {entry.memo ? ` · ${entry.memo}` : ''}
                     </p>
@@ -365,11 +409,12 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                     <th className="py-2.5 px-4 whitespace-nowrap">날짜</th>
                     <th className="py-2.5 px-3 whitespace-nowrap">구분</th>
-                    <th className="py-2.5 px-3 whitespace-nowrap">제품명 / 바코드</th>
-                    <th className="py-2.5 px-3 text-right whitespace-nowrap">단가</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">바코드 번호</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">제품명</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">매입가 / 매입처</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">매출가 / 매출처</th>
                     <th className="py-2.5 px-3 text-right whitespace-nowrap">수량</th>
-                    <th className="py-2.5 px-3 text-right whitespace-nowrap">합계</th>
-                    <th className="py-2.5 px-3 whitespace-nowrap">메모</th>
+                    <th className="py-2.5 px-3 text-right whitespace-nowrap">적용 합계</th>
                     <th className="py-2.5 px-4 text-right whitespace-nowrap">관리</th>
                   </tr>
                 </thead>
@@ -382,25 +427,38 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                       <td className={`py-2.5 px-3 text-xs font-semibold whitespace-nowrap ${txTypeColor(entry.txType)}`}>
                         {txTypeText(entry.txType)}
                       </td>
-                      <td className="py-2.5 px-3 max-w-[260px]">
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-xs font-medium text-slate-800 whitespace-nowrap">
+                        {entry.barcode}
+                      </td>
+                      <td className="py-2.5 px-3 max-w-[200px]">
                         <p className="font-medium text-slate-900 truncate">{entry.productName}</p>
-                        <p className="text-xs text-slate-500 font-mono tabular-nums truncate">
-                          {entry.barcode}
-                          {entry.brand ? ` · ${entry.brand}` : ''}
-                          {entry.spec ? ` · ${entry.spec}` : ''}
+                        {(entry.brand || entry.spec || entry.memo) && (
+                          <p className="text-xs text-slate-500 truncate">
+                            {[entry.brand, entry.spec, entry.memo].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <p className="font-mono tabular-nums text-xs font-medium text-slate-800">
+                          {formatKRW(entry.purchasePrice)}
+                        </p>
+                        <p className="text-xs text-slate-500 truncate max-w-[120px]">
+                          {entry.supplier || '—'}
                         </p>
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
-                        {formatKRW(entry.unitPrice)}
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <p className="font-mono tabular-nums text-xs font-medium text-slate-800">
+                          {formatKRW(entry.salePrice)}
+                        </p>
+                        <p className="text-xs text-slate-500 truncate max-w-[120px]">
+                          {entry.customer || '—'}
+                        </p>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700 whitespace-nowrap">
                         {entry.quantity.toLocaleString('ko-KR')}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums font-semibold text-slate-900 whitespace-nowrap">
                         {formatKRW(entry.totalAmount)}
-                      </td>
-                      <td className="py-2.5 px-3 text-xs text-slate-500 max-w-[160px] truncate">
-                        {entry.memo || '—'}
                       </td>
                       <td className="py-2.5 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center gap-1">
@@ -434,7 +492,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
       {/* Edit Modal / Bottom Sheet */}
       {editingEntry && editForm && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
-          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 space-y-4 max-h-[90vh] overflow-y-auto">
+          <div className="w-full sm:max-w-lg bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 space-y-4 max-h-[90vh] overflow-y-auto">
             <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto sm:hidden" />
             <div className="flex items-center justify-between">
               <h3 className="text-base font-semibold text-slate-900">장부 내역 수정</h3>
@@ -467,30 +525,90 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                 ))}
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">제품명</label>
-                <input
-                  type="text"
-                  required
-                  value={editForm.productName}
-                  onChange={(e) => setEditForm({ ...editForm, productName: e.target.value })}
-                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">단가 (원)</label>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">바코드 번호</label>
                   <input
                     type="text"
-                    inputMode="numeric"
-                    value={editForm.unitPrice}
+                    required
+                    maxLength={64}
+                    value={editForm.barcode}
                     onChange={(e) =>
-                      setEditForm({ ...editForm, unitPrice: e.target.value.replace(/[^0-9]/g, '') })
+                      setEditForm({
+                        ...editForm,
+                        barcode: e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''),
+                      })
                     }
                     className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
                   />
                 </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">제품명</label>
+                  <input
+                    type="text"
+                    required
+                    maxLength={120}
+                    value={editForm.productName}
+                    onChange={(e) => setEditForm({ ...editForm, productName: e.target.value })}
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">매입가 (원)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={editForm.purchasePrice}
+                    onChange={(e) =>
+                      setEditForm({
+                        ...editForm,
+                        purchasePrice: e.target.value.replace(/[^0-9]/g, ''),
+                      })
+                    }
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">매입처</label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={editForm.supplier}
+                    onChange={(e) => setEditForm({ ...editForm, supplier: e.target.value })}
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">매출가 (원)</label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={editForm.salePrice}
+                    onChange={(e) =>
+                      setEditForm({
+                        ...editForm,
+                        salePrice: e.target.value.replace(/[^0-9]/g, ''),
+                      })
+                    }
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">매출처</label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={editForm.customer}
+                    onChange={(e) => setEditForm({ ...editForm, customer: e.target.value })}
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">수량</label>
                   <input
@@ -504,16 +622,15 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                     className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">날짜</label>
-                <input
-                  type="date"
-                  value={editForm.occurredDate}
-                  onChange={(e) => setEditForm({ ...editForm, occurredDate: e.target.value })}
-                  className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
-                />
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">날짜</label>
+                  <input
+                    type="date"
+                    value={editForm.occurredDate}
+                    onChange={(e) => setEditForm({ ...editForm, occurredDate: e.target.value })}
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
+                  />
+                </div>
               </div>
 
               <div>

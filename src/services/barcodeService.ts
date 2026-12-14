@@ -23,7 +23,11 @@ export async function lookupProductByBarcode(
           category: saved.category,
           spec: saved.spec,
           unitPrice: saved.unitPrice,
-          priceNote: '내 단가표에 저장된 기준 가격',
+          purchasePrice: saved.purchasePrice,
+          supplier: saved.supplier,
+          salePrice: saved.salePrice,
+          customer: saved.customer,
+          priceNote: '내 단가표에 저장된 매입·매출 기준 가격',
           source: 'custom',
           sources: [],
         };
@@ -40,12 +44,29 @@ export async function lookupProductByBarcode(
     body: JSON.stringify({ barcode }),
   });
 
-  const data = (await response.json()) as ProductDraft & { error?: string };
+  const data = (await response.json()) as Partial<ProductDraft> & { error?: string };
   if (!response.ok) {
     throw new Error(data.error || '제품 정보를 조회하지 못했습니다.');
   }
 
-  return data;
+  const basePrice = Number(data.unitPrice ?? 0);
+  return {
+    found: Boolean(data.found),
+    barcode: data.barcode || barcode,
+    name: data.name || '',
+    brand: data.brand || '',
+    category: data.category || '식품/생활',
+    spec: data.spec || '',
+    unitPrice: basePrice,
+    purchasePrice: Number(data.purchasePrice ?? basePrice),
+    supplier: data.supplier || '',
+    salePrice: Number(data.salePrice ?? basePrice),
+    customer: data.customer || '',
+    priceNote: data.priceNote || '조회 완료',
+    source: data.source || 'manual',
+    imageUrl: data.imageUrl,
+    sources: data.sources || [],
+  };
 }
 
 export async function analyzeProductPhoto(
@@ -58,10 +79,27 @@ export async function analyzeProductPhoto(
     body: JSON.stringify({ imageBase64, mimeType }),
   });
 
-  const data = (await response.json()) as ProductDraft & { error?: string };
+  const data = (await response.json()) as Partial<ProductDraft> & { error?: string };
   if (!response.ok) {
     throw new Error(data.error || '이미지 인식에 실패했습니다.');
   }
 
-  return data;
+  const basePrice = Number(data.unitPrice ?? 0);
+  return {
+    found: Boolean(data.found),
+    barcode: data.barcode || '',
+    name: data.name || '',
+    brand: data.brand || '',
+    category: data.category || '기타',
+    spec: data.spec || '',
+    unitPrice: basePrice,
+    purchasePrice: Number(data.purchasePrice ?? basePrice),
+    supplier: data.supplier || '',
+    salePrice: Number(data.salePrice ?? basePrice),
+    customer: data.customer || '',
+    priceNote: data.priceNote || '사진 인식 결과',
+    source: data.source || 'gemini_search',
+    imageUrl: data.imageUrl,
+    sources: data.sources || [],
+  };
 }

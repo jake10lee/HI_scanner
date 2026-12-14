@@ -9,7 +9,7 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import type { ProductDraft, TransactionType } from '../types';
-import { getTodayString } from '../services/ledgerService';
+import { getTodayString, resolveEffectiveUnitPrice } from '../services/ledgerService';
 
 interface ProductLookupCardProps {
   draft: ProductDraft | null;
@@ -24,7 +24,10 @@ interface ProductLookupCardProps {
     category: string;
     spec: string;
     txType: TransactionType;
-    unitPrice: number;
+    purchasePrice: number;
+    supplier: string;
+    salePrice: number;
+    customer: string;
     quantity: number;
     memo: string;
     occurredDate: string;
@@ -60,7 +63,10 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
   const [brand, setBrand] = useState('');
   const [category, setCategory] = useState('');
   const [spec, setSpec] = useState('');
-  const [unitPrice, setUnitPrice] = useState<string>('0');
+  const [purchasePrice, setPurchasePrice] = useState<string>('0');
+  const [supplier, setSupplier] = useState('');
+  const [salePrice, setSalePrice] = useState<string>('0');
+  const [customer, setCustomer] = useState('');
   const [quantity, setQuantity] = useState<number>(1);
   const [txType, setTxType] = useState<TransactionType>('purchase');
   const [memo, setMemo] = useState('');
@@ -70,12 +76,15 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
 
   useEffect(() => {
     if (!draft) return;
-    setBarcode(draft.barcode || 'MANUAL');
+    setBarcode(draft.barcode || '');
     setProductName(draft.name || '');
     setBrand(draft.brand || '');
     setCategory(draft.category || '식품/생활');
     setSpec(draft.spec || '');
-    setUnitPrice(String(draft.unitPrice || 0));
+    setPurchasePrice(String(draft.purchasePrice || draft.unitPrice || 0));
+    setSupplier(draft.supplier || '');
+    setSalePrice(String(draft.salePrice || draft.unitPrice || 0));
+    setCustomer(draft.customer || '');
     setQuantity(1);
     setMemo('');
     setOccurredDate(getTodayString());
@@ -124,15 +133,25 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
           <Package className="w-6 h-6" />
         </div>
         <h3 className="text-sm font-semibold text-slate-900">스캔한 제품이 여기에 표시됩니다</h3>
-        <p className="text-xs text-slate-500 mt-1.5 max-w-xs leading-relaxed">
-          바코드를 찍거나 번호를 입력하면 제품명, 규격, 기준 가격이 자동으로 채워지며 수량을 정해 장부에 바로 업로드할 수 있습니다.
+        <p className="text-xs text-slate-500 mt-1.5 max-w-sm leading-relaxed">
+          바코드를 찍거나 번호를 입력하면 바코드 번호와 함께 매입가/매입처, 매출가/매출처를 입력해 장부에 바로 기록할 수 있습니다.
         </p>
+        <button
+          type="button"
+          onClick={onManualEntry}
+          className="mt-4 min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors cursor-pointer"
+        >
+          직접 입력으로 장부 등록
+        </button>
       </section>
     );
   }
 
-  const parsedPrice = Math.max(0, Number(unitPrice.replace(/[^0-9]/g, '')) || 0);
-  const totalAmount = parsedPrice * quantity;
+  const parsedPurchase = Math.max(0, Number(purchasePrice.replace(/[^0-9]/g, '')) || 0);
+  const parsedSale = Math.max(0, Number(salePrice.replace(/[^0-9]/g, '')) || 0);
+  const activeUnitPrice = resolveEffectiveUnitPrice(txType, parsedPurchase, parsedSale);
+  const totalAmount = activeUnitPrice * quantity;
+  const unitMargin = parsedSale > 0 && parsedPurchase > 0 ? parsedSale - parsedPurchase : null;
 
   const sourceLabel =
     draft.source === 'custom'
@@ -153,7 +172,10 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
       category: category.trim() || '기타',
       spec: spec.trim(),
       txType,
-      unitPrice: parsedPrice,
+      purchasePrice: parsedPurchase,
+      supplier: supplier.trim(),
+      salePrice: parsedSale,
+      customer: customer.trim(),
       quantity,
       memo: memo.trim(),
       occurredDate,
@@ -183,7 +205,9 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 text-xs text-slate-500 mb-1 flex-wrap">
-            <span className="font-mono tabular-nums text-slate-700 font-medium">{barcode}</span>
+            <span className="font-mono tabular-nums text-slate-800 font-semibold">
+              {barcode || '바코드 입력 필요'}
+            </span>
             <span aria-hidden="true">·</span>
             <span>{sourceLabel}</span>
             {!draft.found && (
@@ -210,15 +234,21 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
         </div>
       </div>
 
-      {/* Highlighted Price Banner */}
-      <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-4">
+      {/* Price Summary Strip */}
+      <div className="px-5 py-3.5 bg-slate-50 border-b border-slate-100 flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <p className="text-xs text-slate-500">조회된 기준 단가</p>
-          <p className="text-xs text-slate-600 mt-0.5">{draft.priceNote}</p>
+          <p className="text-xs text-slate-500">
+            {txType === 'sale' ? '매출 적용 단가' : txType === 'inventory' ? '재고 평가 단가' : '매입 적용 단가'}
+          </p>
+          <p className="text-xs text-slate-600 mt-0.5">
+            {unitMargin !== null
+              ? `예상 개당 마진: ${unitMargin > 0 ? '+' : ''}${formatKRW(unitMargin)}`
+              : draft.priceNote}
+          </p>
         </div>
         <div className="text-right">
           <p className="text-2xl font-bold font-mono tabular-nums text-teal-700">
-            {formatKRW(parsedPrice)}
+            {formatKRW(activeUnitPrice)}
           </p>
         </div>
       </div>
@@ -244,7 +274,22 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div className="sm:col-span-2">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              바코드 번호 <span className="text-rose-600">*</span>
+            </label>
+            <input
+              type="text"
+              required
+              maxLength={64}
+              value={barcode}
+              onChange={(e) => setBarcode(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
+              placeholder="예: 8801043014809"
+              className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-600"
+            />
+          </div>
+
+          <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
               제품명 <span className="text-rose-600">*</span>
             </label>
@@ -259,16 +304,61 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">단가 (원)</label>
-            <input
-              type="text"
-              inputMode="numeric"
-              value={unitPrice}
-              onChange={(e) => setUnitPrice(e.target.value.replace(/[^0-9]/g, ''))}
-              placeholder="0"
-              className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-600"
-            />
+          {/* Purchase Price & Supplier */}
+          <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                매입가 (원)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={purchasePrice}
+                onChange={(e) => setPurchasePrice(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="0"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-600"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                매입처
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={supplier}
+                onChange={(e) => setSupplier(e.target.value)}
+                placeholder="예: 크레텍, OO유통"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-teal-600"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                매출가 (원)
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={salePrice}
+                onChange={(e) => setSalePrice(e.target.value.replace(/[^0-9]/g, ''))}
+                placeholder="0"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-600"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 mb-1">
+                매출처
+              </label>
+              <input
+                type="text"
+                maxLength={80}
+                value={customer}
+                onChange={(e) => setCustomer(e.target.value)}
+                placeholder="예: OO건설, 매장소매"
+                className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-teal-600"
+              />
+            </div>
           </div>
 
           <div>
@@ -302,6 +392,16 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
           </div>
 
           <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">날짜</label>
+            <input
+              type="date"
+              value={occurredDate}
+              onChange={(e) => setOccurredDate(e.target.value)}
+              className="w-full min-h-[44px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-600"
+            />
+          </div>
+
+          <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">브랜드 · 규격</label>
             <div className="grid grid-cols-2 gap-2">
               <input
@@ -324,23 +424,13 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">날짜</label>
-            <input
-              type="date"
-              value={occurredDate}
-              onChange={(e) => setOccurredDate(e.target.value)}
-              className="w-full min-h-[44px] px-3 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-600"
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="block text-xs font-medium text-slate-700 mb-1">거래처 / 메모</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">메모</label>
             <input
               type="text"
               maxLength={200}
               value={memo}
               onChange={(e) => setMemo(e.target.value)}
-              placeholder="예: OO마트 입고, 카드결제 등 (선택)"
+              placeholder="결제 수단, 현장명 등 (선택)"
               className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm text-slate-900 focus:outline-none focus:border-teal-600"
             />
           </div>
@@ -354,7 +444,7 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
             className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
           />
           <span className="text-xs text-slate-600">
-            이 바코드와 가격을 내 단가표에 저장 (다음 스캔 시 즉시 불러옴)
+            이 바코드의 매입가/매입처, 매출가/매출처를 내 단가표에 함께 저장
           </span>
         </label>
 
@@ -369,7 +459,7 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
 
           <button
             type="submit"
-            disabled={isUploading || !productName.trim()}
+            disabled={isUploading || !productName.trim() || !barcode.trim()}
             className="min-h-[48px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 active:scale-[0.98] disabled:opacity-50 text-white text-sm font-semibold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
           >
             {isUploading ? (

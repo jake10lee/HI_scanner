@@ -2,7 +2,7 @@
   "entities": {
     "ProductItem": {
       "title": "ProductItem",
-      "description": "바코드 스캔으로 조회되거나 사용자가 등록한 상품 마스터 및 단가 정보",
+      "description": "바코드 스캔으로 조회되거나 사용자가 등록한 상품 마스터(매입가/매입처, 매출가/매출처 포함)",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -42,7 +42,25 @@
         },
         "unitPrice": {
           "type": "number",
-          "description": "기준 단가 (KRW)"
+          "description": "대표 단가 (KRW)"
+        },
+        "purchasePrice": {
+          "type": "number",
+          "description": "매입가 (KRW)"
+        },
+        "supplier": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "매입처"
+        },
+        "salePrice": {
+          "type": "number",
+          "description": "매출가 (KRW)"
+        },
+        "customer": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "매출처"
         },
         "currency": {
           "type": "string",
@@ -73,6 +91,10 @@
         "category",
         "spec",
         "unitPrice",
+        "purchasePrice",
+        "supplier",
+        "salePrice",
+        "customer",
         "currency",
         "source",
         "createdAt",
@@ -81,7 +103,7 @@
     },
     "LedgerEntry": {
       "title": "LedgerEntry",
-      "description": "바코드 스캔 후 장부에 업로드된 입출고·매입·매출 기록",
+      "description": "바코드 번호와 매입가/매입처, 매출가/매출처가 기록되는 장부 내역",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -96,7 +118,7 @@
           "minLength": 1,
           "maxLength": 64,
           "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "상품 바코드"
+          "description": "상품 바코드 번호"
         },
         "productName": {
           "type": "string",
@@ -126,7 +148,25 @@
         },
         "unitPrice": {
           "type": "number",
-          "description": "단가 (KRW)"
+          "description": "적용 단가 (KRW)"
+        },
+        "purchasePrice": {
+          "type": "number",
+          "description": "매입가 (KRW)"
+        },
+        "supplier": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "매입처"
+        },
+        "salePrice": {
+          "type": "number",
+          "description": "매출가 (KRW)"
+        },
+        "customer": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "매출처"
         },
         "quantity": {
           "type": "number",
@@ -139,7 +179,7 @@
         "memo": {
           "type": "string",
           "maxLength": 200,
-          "description": "거래처 및 메모"
+          "description": "메모"
         },
         "occurredDate": {
           "type": "string",
@@ -168,6 +208,10 @@
         "spec",
         "txType",
         "unitPrice",
+        "purchasePrice",
+        "supplier",
+        "salePrice",
+        "customer",
         "quantity",
         "totalAmount",
         "memo",
@@ -180,7 +224,7 @@
   "firestore": {
     "/users/{userId}/products/{barcode}": {
       "schema": { "$ref": "#/entities/ProductItem" },
-      "description": "사용자별 저장된 상품 및 단가표 컬렉션"
+      "description": "사용자별 저장된 상품 및 매입·매출 단가표 컬렉션"
     },
     "/users/{userId}/ledger/{entryId}": {
       "schema": { "$ref": "#/entities/LedgerEntry" },

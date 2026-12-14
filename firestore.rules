@@ -37,11 +37,13 @@ service cloud.firestore {
     function isValidProductItem(data, userId, barcodeParam) {
       return data.keys().hasAll([
           'ownerId', 'barcode', 'name', 'brand', 'category',
-          'spec', 'unitPrice', 'currency', 'source', 'createdAt', 'updatedAt'
+          'spec', 'unitPrice', 'purchasePrice', 'supplier',
+          'salePrice', 'customer', 'currency', 'source', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'barcode', 'name', 'brand', 'category',
-          'spec', 'unitPrice', 'currency', 'source', 'createdAt', 'updatedAt'
+          'spec', 'unitPrice', 'purchasePrice', 'supplier',
+          'salePrice', 'customer', 'currency', 'source', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
         && isValidId(data.ownerId)
@@ -51,6 +53,10 @@ service cloud.firestore {
         && data.category is string && data.category.size() <= 60
         && data.spec is string && data.spec.size() <= 80
         && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000000
+        && data.purchasePrice is number && data.purchasePrice >= 0 && data.purchasePrice <= 1000000000
+        && data.supplier is string && data.supplier.size() <= 80
+        && data.salePrice is number && data.salePrice >= 0 && data.salePrice <= 1000000000
+        && data.customer is string && data.customer.size() <= 80
         && data.currency is string && data.currency == 'KRW'
         && data.source is string && data.source in ['custom', 'openfoodfacts', 'gemini_search', 'manual']
         && data.createdAt is timestamp
@@ -60,12 +66,14 @@ service cloud.firestore {
     function isValidLedgerEntry(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'barcode', 'productName', 'brand', 'category',
-          'spec', 'txType', 'unitPrice', 'quantity', 'totalAmount',
+          'spec', 'txType', 'unitPrice', 'purchasePrice', 'supplier',
+          'salePrice', 'customer', 'quantity', 'totalAmount',
           'memo', 'occurredDate', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'ownerId', 'barcode', 'productName', 'brand', 'category',
-          'spec', 'txType', 'unitPrice', 'quantity', 'totalAmount',
+          'spec', 'txType', 'unitPrice', 'purchasePrice', 'supplier',
+          'salePrice', 'customer', 'quantity', 'totalAmount',
           'memo', 'occurredDate', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
@@ -77,6 +85,10 @@ service cloud.firestore {
         && data.spec is string && data.spec.size() <= 80
         && data.txType is string && data.txType in ['purchase', 'sale', 'inventory']
         && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000000
+        && data.purchasePrice is number && data.purchasePrice >= 0 && data.purchasePrice <= 1000000000
+        && data.supplier is string && data.supplier.size() <= 80
+        && data.salePrice is number && data.salePrice >= 0 && data.salePrice <= 1000000000
+        && data.customer is string && data.customer.size() <= 80
         && data.quantity is number && data.quantity >= 1 && data.quantity <= 100000
         && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000000
         && data.memo is string && data.memo.size() <= 200
@@ -103,7 +115,9 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'brand', 'category', 'spec', 'unitPrice', 'source', 'updatedAt'
+          'name', 'brand', 'category', 'spec', 'unitPrice',
+          'purchasePrice', 'supplier', 'salePrice', 'customer',
+          'source', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isValidBarcode(barcode) && isOwner(userId);
     }
@@ -122,12 +136,12 @@ service cloud.firestore {
         && isOwner(userId)
         && isValidLedgerEntry(incoming(), userId)
         && incoming().ownerId == existing().ownerId
-        && incoming().barcode == existing().barcode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'productName', 'brand', 'category', 'spec', 'txType',
-          'unitPrice', 'quantity', 'totalAmount', 'memo', 'occurredDate', 'updatedAt'
+          'barcode', 'productName', 'brand', 'category', 'spec', 'txType',
+          'unitPrice', 'purchasePrice', 'supplier', 'salePrice', 'customer',
+          'quantity', 'totalAmount', 'memo', 'occurredDate', 'updatedAt'
         ]);
       allow delete: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
     }

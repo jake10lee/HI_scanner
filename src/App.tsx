@@ -14,9 +14,16 @@ import {
   subscribeSavedProducts,
   updateLedgerEntry,
   uploadLedgerEntry,
+  upsertSavedProduct,
   type UploadLedgerInput,
 } from './services/ledgerService';
-import type { LedgerEntry, ProductDraft, ProductItem, TransactionType } from './types';
+import type {
+  LedgerEntry,
+  LookupSourceType,
+  ProductDraft,
+  ProductItem,
+  TransactionType,
+} from './types';
 
 type ActiveTab = 'scan' | 'ledger' | 'pricebook';
 
@@ -177,7 +184,7 @@ export default function App() {
     setIsUploading(true);
     try {
       await uploadLedgerEntry(uid, payload);
-      showToast(`"${payload.productName}" 장부에 업로드되었습니다.`);
+      showToast(`"${payload.productName}" (${payload.barcode}) 장부에 업로드되었습니다.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '장부 업로드에 실패했습니다.', 'err');
     } finally {
@@ -188,12 +195,16 @@ export default function App() {
   const handleUpdateEntry = async (
     entryId: string,
     updates: {
+      barcode: string;
       productName: string;
       brand: string;
       category: string;
       spec: string;
       txType: TransactionType;
-      unitPrice: number;
+      purchasePrice: number;
+      supplier: string;
+      salePrice: number;
+      customer: string;
       quantity: number;
       memo: string;
       occurredDate: string;
@@ -208,6 +219,23 @@ export default function App() {
     if (!uid) return;
     await deleteLedgerEntry(uid, entryId);
     showToast('장부에서 삭제되었습니다.');
+  };
+
+  const handleUpsertProduct = async (product: {
+    barcode: string;
+    name: string;
+    brand: string;
+    category: string;
+    spec: string;
+    purchasePrice: number;
+    supplier: string;
+    salePrice: number;
+    customer: string;
+    source: LookupSourceType;
+  }) => {
+    if (!uid) return;
+    await upsertSavedProduct(uid, product);
+    showToast(`"${product.name}" 단가표에 저장되었습니다.`);
   };
 
   const handleDeleteProduct = async (barcode: string) => {
@@ -225,7 +253,11 @@ export default function App() {
       category: product.category,
       spec: product.spec,
       unitPrice: product.unitPrice,
-      priceNote: '내 단가표에서 불러온 기준 가격',
+      purchasePrice: product.purchasePrice,
+      supplier: product.supplier,
+      salePrice: product.salePrice,
+      customer: product.customer,
+      priceNote: '내 단가표에서 불러온 매입·매출 기준 가격',
       source: 'custom',
       sources: [],
     });
@@ -326,7 +358,7 @@ export default function App() {
                   바코드 스캔 및 제품 가격 조회
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                  카메라로 바코드를 찍거나 번호를 입력하면 제품 정보와 가격을 조회해 장부에 올립니다.
+                  카메라로 바코드를 찍거나 번호를 입력하면 바코드 번호와 매입가/매입처, 매출가/매출처를 장부에 기록합니다.
                 </p>
               </div>
               {uid && (
@@ -364,9 +396,13 @@ export default function App() {
                       barcode: lastScannedBarcode || `ITEM_${Date.now()}`,
                       name: '',
                       brand: '',
-                      category: '식품/생활',
+                      category: '공구/자재',
                       spec: '',
                       unitPrice: 0,
+                      purchasePrice: 0,
+                      supplier: '',
+                      salePrice: 0,
+                      customer: '',
                       priceNote: '직접 입력 모드',
                       source: 'manual',
                       sources: [],
@@ -395,7 +431,9 @@ export default function App() {
                               {entry.productName}
                             </p>
                             <p className="text-xs text-slate-500 font-mono tabular-nums truncate">
-                              {entry.occurredDate} · {entry.quantity}개 × {entry.unitPrice.toLocaleString('ko-KR')}원
+                              {entry.barcode} · {entry.occurredDate} · {entry.quantity}개
+                              {entry.supplier ? ` · 매입:${entry.supplier}` : ''}
+                              {entry.customer ? ` · 매출:${entry.customer}` : ''}
                             </p>
                           </div>
                           <span className="text-sm font-bold font-mono tabular-nums text-slate-900 shrink-0">
@@ -416,7 +454,7 @@ export default function App() {
             <div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">장부 내역</h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                바코드 스캔으로 업로드된 매입·매출·재고 기록을 확인하고 CSV로 내보낼 수 있습니다.
+                바코드 번호와 매입가/매입처, 매출가/매출처 기록을 확인하고 CSV로 내보낼 수 있습니다.
               </p>
             </div>
             <LedgerPanel
@@ -436,7 +474,7 @@ export default function App() {
             <div>
               <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">내 단가표</h1>
               <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                자주 스캔하는 상품의 바코드와 기준 단가를 관리합니다.
+                바코드별 매입가/매입처와 매출가/매출처를 등록하고 관리합니다.
               </p>
             </div>
             <PriceBookPanel
@@ -445,6 +483,7 @@ export default function App() {
               isAuthenticated={Boolean(uid)}
               onSignIn={() => void handleSignIn()}
               onSelectProduct={handleSelectSavedProduct}
+              onUpsertProduct={handleUpsertProduct}
               onDeleteProduct={handleDeleteProduct}
             />
           </div>

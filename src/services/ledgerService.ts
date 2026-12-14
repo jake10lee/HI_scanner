@@ -49,6 +49,7 @@ export async function getSavedProductByBarcode(
     const snap = await getDoc(doc(db, 'users', uid, 'products', barcode));
     if (!snap.exists()) return null;
     const data = snap.data();
+    const fallbackUnit = Number(data.unitPrice ?? 0);
     return {
       id: snap.id,
       ownerId: String(data.ownerId ?? uid),
@@ -57,7 +58,11 @@ export async function getSavedProductByBarcode(
       brand: String(data.brand ?? ''),
       category: String(data.category ?? '기타'),
       spec: String(data.spec ?? ''),
-      unitPrice: Number(data.unitPrice ?? 0),
+      unitPrice: fallbackUnit,
+      purchasePrice: Number(data.purchasePrice ?? fallbackUnit),
+      supplier: String(data.supplier ?? ''),
+      salePrice: Number(data.salePrice ?? fallbackUnit),
+      customer: String(data.customer ?? ''),
       currency: 'KRW',
       source: (data.source as LookupSourceType) || 'custom',
       createdAt: data.createdAt,
@@ -85,6 +90,8 @@ export function subscribeLedgerEntries(
     (snapshot) => {
       const items: LedgerEntry[] = snapshot.docs.map((d) => {
         const data = d.data();
+        const txType = (data.txType as TransactionType) || 'purchase';
+        const fallbackUnit = Number(data.unitPrice ?? 0);
         return {
           id: d.id,
           ownerId: String(data.ownerId ?? uid),
@@ -93,8 +100,16 @@ export function subscribeLedgerEntries(
           brand: String(data.brand ?? ''),
           category: String(data.category ?? ''),
           spec: String(data.spec ?? ''),
-          txType: (data.txType as TransactionType) || 'purchase',
-          unitPrice: Number(data.unitPrice ?? 0),
+          txType,
+          unitPrice: fallbackUnit,
+          purchasePrice: Number(
+            data.purchasePrice ?? (txType !== 'sale' ? fallbackUnit : 0)
+          ),
+          supplier: String(data.supplier ?? ''),
+          salePrice: Number(
+            data.salePrice ?? (txType === 'sale' ? fallbackUnit : 0)
+          ),
+          customer: String(data.customer ?? ''),
           quantity: Number(data.quantity ?? 1),
           totalAmount: Number(data.totalAmount ?? 0),
           memo: String(data.memo ?? ''),
@@ -132,6 +147,7 @@ export function subscribeSavedProducts(
     (snapshot) => {
       const items: ProductItem[] = snapshot.docs.map((d) => {
         const data = d.data();
+        const fallbackUnit = Number(data.unitPrice ?? 0);
         return {
           id: d.id,
           ownerId: String(data.ownerId ?? uid),
@@ -140,7 +156,11 @@ export function subscribeSavedProducts(
           brand: String(data.brand ?? ''),
           category: String(data.category ?? ''),
           spec: String(data.spec ?? ''),
-          unitPrice: Number(data.unitPrice ?? 0),
+          unitPrice: fallbackUnit,
+          purchasePrice: Number(data.purchasePrice ?? fallbackUnit),
+          supplier: String(data.supplier ?? ''),
+          salePrice: Number(data.salePrice ?? fallbackUnit),
+          customer: String(data.customer ?? ''),
           currency: 'KRW',
           source: (data.source as LookupSourceType) || 'custom',
           createdAt: data.createdAt,
@@ -166,12 +186,26 @@ export interface UploadLedgerInput {
   category: string;
   spec: string;
   txType: TransactionType;
-  unitPrice: number;
+  purchasePrice: number;
+  supplier: string;
+  salePrice: number;
+  customer: string;
   quantity: number;
   memo: string;
   occurredDate: string;
   source: LookupSourceType;
   saveToPriceBook?: boolean;
+}
+
+export function resolveEffectiveUnitPrice(
+  txType: TransactionType,
+  purchasePrice: number,
+  salePrice: number
+): number {
+  if (txType === 'sale') {
+    return salePrice > 0 ? salePrice : purchasePrice;
+  }
+  return purchasePrice > 0 ? purchasePrice : salePrice;
 }
 
 export async function uploadLedgerEntry(uid: string, input: UploadLedgerInput): Promise<void> {
@@ -184,10 +218,14 @@ export async function uploadLedgerEntry(uid: string, input: UploadLedgerInput): 
   const brand = input.brand.trim().slice(0, 80);
   const category = (input.category.trim() || '기타').slice(0, 60);
   const spec = input.spec.trim().slice(0, 80);
-  const memo = input.memo.trim().slice(0, 200);
-  const unitPrice = clampPrice(input.unitPrice);
+  const purchasePrice = clampPrice(input.purchasePrice);
+  const supplier = input.supplier.trim().slice(0, 80);
+  const salePrice = clampPrice(input.salePrice);
+  const customer = input.customer.trim().slice(0, 80);
+  const unitPrice = resolveEffectiveUnitPrice(input.txType, purchasePrice, salePrice);
   const quantity = clampQuantity(input.quantity);
   const totalAmount = Math.min(100000000000, unitPrice * quantity);
+  const memo = input.memo.trim().slice(0, 200);
   const occurredDate = /^\d{4}-\d{2}-\d{2}$/.test(input.occurredDate)
     ? input.occurredDate
     : getTodayString();
@@ -205,6 +243,10 @@ export async function uploadLedgerEntry(uid: string, input: UploadLedgerInput): 
     spec,
     txType: input.txType,
     unitPrice,
+    purchasePrice,
+    supplier,
+    salePrice,
+    customer,
     quantity,
     totalAmount,
     memo,
@@ -216,13 +258,18 @@ export async function uploadLedgerEntry(uid: string, input: UploadLedgerInput): 
   if (input.saveToPriceBook !== false) {
     const productRef = doc(db, 'users', uid, 'products', barcode);
     const existingSnap = await getDoc(productRef).catch(() => null);
+    const repUnit = salePrice > 0 ? salePrice : purchasePrice;
     if (existingSnap?.exists()) {
       batch.update(productRef, {
         name: productName,
         brand,
         category,
         spec,
-        unitPrice,
+        unitPrice: repUnit,
+        purchasePrice,
+        supplier,
+        salePrice,
+        customer,
         source: input.source,
         updatedAt: serverTimestamp(),
       });
@@ -234,7 +281,11 @@ export async function uploadLedgerEntry(uid: string, input: UploadLedgerInput): 
         brand,
         category,
         spec,
-        unitPrice,
+        unitPrice: repUnit,
+        purchasePrice,
+        supplier,
+        salePrice,
+        customer,
         currency: 'KRW',
         source: input.source,
         createdAt: serverTimestamp(),
@@ -254,19 +305,28 @@ export async function updateLedgerEntry(
   uid: string,
   entryId: string,
   updates: {
+    barcode: string;
     productName: string;
     brand: string;
     category: string;
     spec: string;
     txType: TransactionType;
-    unitPrice: number;
+    purchasePrice: number;
+    supplier: string;
+    salePrice: number;
+    customer: string;
     quantity: number;
     memo: string;
     occurredDate: string;
   }
 ): Promise<void> {
   const path = `users/${uid}/ledger/${entryId}`;
-  const unitPrice = clampPrice(updates.unitPrice);
+  const barcode = sanitizeBarcode(updates.barcode);
+  if (!barcode) throw new Error('유효한 바코드 번호가 필요합니다.');
+
+  const purchasePrice = clampPrice(updates.purchasePrice);
+  const salePrice = clampPrice(updates.salePrice);
+  const unitPrice = resolveEffectiveUnitPrice(updates.txType, purchasePrice, salePrice);
   const quantity = clampQuantity(updates.quantity);
   const totalAmount = Math.min(100000000000, unitPrice * quantity);
   const occurredDate = /^\d{4}-\d{2}-\d{2}$/.test(updates.occurredDate)
@@ -275,12 +335,17 @@ export async function updateLedgerEntry(
 
   try {
     await updateDoc(doc(db, 'users', uid, 'ledger', entryId), {
+      barcode,
       productName: updates.productName.trim().slice(0, 120) || '미등록 상품',
       brand: updates.brand.trim().slice(0, 80),
       category: (updates.category.trim() || '기타').slice(0, 60),
       spec: updates.spec.trim().slice(0, 80),
       txType: updates.txType,
       unitPrice,
+      purchasePrice,
+      supplier: updates.supplier.trim().slice(0, 80),
+      salePrice,
+      customer: updates.customer.trim().slice(0, 80),
       quantity,
       totalAmount,
       memo: updates.memo.trim().slice(0, 200),
@@ -309,12 +374,18 @@ export async function upsertSavedProduct(
     brand: string;
     category: string;
     spec: string;
-    unitPrice: number;
+    purchasePrice: number;
+    supplier: string;
+    salePrice: number;
+    customer: string;
     source: LookupSourceType;
   }
 ): Promise<void> {
   const barcode = sanitizeBarcode(product.barcode);
   if (!barcode) throw new Error('유효한 바코드 번호가 필요합니다.');
+  const purchasePrice = clampPrice(product.purchasePrice);
+  const salePrice = clampPrice(product.salePrice);
+  const repUnit = salePrice > 0 ? salePrice : purchasePrice;
   const path = `users/${uid}/products/${barcode}`;
   const ref = doc(db, 'users', uid, 'products', barcode);
   try {
@@ -325,7 +396,11 @@ export async function upsertSavedProduct(
         brand: product.brand.trim().slice(0, 80),
         category: (product.category.trim() || '기타').slice(0, 60),
         spec: product.spec.trim().slice(0, 80),
-        unitPrice: clampPrice(product.unitPrice),
+        unitPrice: repUnit,
+        purchasePrice,
+        supplier: product.supplier.trim().slice(0, 80),
+        salePrice,
+        customer: product.customer.trim().slice(0, 80),
         source: product.source,
         updatedAt: serverTimestamp(),
       });
@@ -337,7 +412,11 @@ export async function upsertSavedProduct(
         brand: product.brand.trim().slice(0, 80),
         category: (product.category.trim() || '기타').slice(0, 60),
         spec: product.spec.trim().slice(0, 80),
-        unitPrice: clampPrice(product.unitPrice),
+        unitPrice: repUnit,
+        purchasePrice,
+        supplier: product.supplier.trim().slice(0, 80),
+        salePrice,
+        customer: product.customer.trim().slice(0, 80),
         currency: 'KRW',
         source: product.source,
         createdAt: serverTimestamp(),
