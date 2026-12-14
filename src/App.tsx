@@ -1,0 +1,512 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
+import { BookOpen, LogIn, LogOut, QrCode, Tag } from 'lucide-react';
+import { auth, googleProvider } from './firebase';
+import { BarcodeScanner } from './components/BarcodeScanner';
+import { ProductLookupCard } from './components/ProductLookupCard';
+import { LedgerPanel } from './components/LedgerPanel';
+import { PriceBookPanel } from './components/PriceBookPanel';
+import { analyzeProductPhoto, lookupProductByBarcode } from './services/barcodeService';
+import {
+  deleteLedgerEntry,
+  deleteSavedProduct,
+  subscribeLedgerEntries,
+  subscribeSavedProducts,
+  updateLedgerEntry,
+  uploadLedgerEntry,
+  type UploadLedgerInput,
+} from './services/ledgerService';
+import type { LedgerEntry, ProductDraft, ProductItem, TransactionType } from './types';
+
+type ActiveTab = 'scan' | 'ledger' | 'pricebook';
+
+export default function App() {
+  const [activeTab, setActiveTab] = useState<ActiveTab>('scan');
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+
+  const [entries, setEntries] = useState<LedgerEntry[]>([]);
+  const [products, setProducts] = useState<ProductItem[]>([]);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [productsLoading, setProductsLoading] = useState(false);
+
+  const [draft, setDraft] = useState<ProductDraft | null>(null);
+  const [lastScannedBarcode, setLastScannedBarcode] = useState('');
+  const [isLookingUp, setIsLookingUp] = useState(false);
+  const [lookupError, setLookupError] = useState<string | null>(null);
+  const [isUploading, setIsUploading] = useState(false);
+  const [toastMessage, setToastMessage] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
+
+  const pendingUploadRef = useRef<UploadLedgerInput | null>(null);
+
+  const showToast = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
+    setToastMessage({ text, tone });
+    window.setTimeout(() => {
+      setToastMessage((prev) => (prev?.text === text ? null : prev));
+    }, 3200);
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthReady(true);
+    });
+    return unsub;
+  }, []);
+
+  const uid = user?.uid ?? null;
+
+  useEffect(() => {
+    if (!authReady || !uid) {
+      setEntries([]);
+      setProducts([]);
+      setLedgerLoading(false);
+      setProductsLoading(false);
+      return;
+    }
+
+    setLedgerLoading(true);
+    setProductsLoading(true);
+
+    const unsubLedger = subscribeLedgerEntries(
+      uid,
+      (list) => {
+        setEntries(list);
+        setLedgerLoading(false);
+      },
+      (err) => {
+        setLedgerLoading(false);
+        showToast(err.message || '장부 데이터를 불러오지 못했습니다.', 'err');
+      }
+    );
+
+    const unsubProducts = subscribeSavedProducts(
+      uid,
+      (list) => {
+        setProducts(list);
+        setProductsLoading(false);
+      },
+      (err) => {
+        setProductsLoading(false);
+        showToast(err.message || '단가표를 불러오지 못했습니다.', 'err');
+      }
+    );
+
+    return () => {
+      unsubLedger();
+      unsubProducts();
+    };
+  }, [authReady, uid, showToast]);
+
+  // Complete queued upload automatically after sign-in
+  useEffect(() => {
+    if (!uid || !pendingUploadRef.current) return;
+    const queued = pendingUploadRef.current;
+    pendingUploadRef.current = null;
+
+    setIsUploading(true);
+    void uploadLedgerEntry(uid, queued)
+      .then(() => {
+        showToast(`"${queued.productName}" 장부에 업로드 완료`);
+      })
+      .catch((err) => {
+        showToast(err instanceof Error ? err.message : '업로드에 실패했습니다.', 'err');
+      })
+      .finally(() => {
+        setIsUploading(false);
+      });
+  }, [uid, showToast]);
+
+  const handleSignIn = async () => {
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '로그인에 실패했습니다.';
+      if (!msg.includes('popup-closed-by-user')) {
+        showToast(msg, 'err');
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      showToast('로그아웃되었습니다.');
+    } catch {
+      showToast('로그아웃 중 오류가 발생했습니다.', 'err');
+    }
+  };
+
+  const handleBarcodeDetected = useCallback(
+    async (barcode: string) => {
+      setLastScannedBarcode(barcode);
+      setIsLookingUp(true);
+      setLookupError(null);
+      try {
+        const result = await lookupProductByBarcode(barcode, uid);
+        setDraft(result);
+      } catch (err) {
+        setLookupError(err instanceof Error ? err.message : '제품 조회에 실패했습니다.');
+      } finally {
+        setIsLookingUp(false);
+      }
+    },
+    [uid]
+  );
+
+  const handleImageAnalyze = useCallback(async (base64: string, mimeType: string) => {
+    setIsLookingUp(true);
+    setLookupError(null);
+    try {
+      const result = await analyzeProductPhoto(base64, mimeType);
+      setDraft(result);
+    } catch (err) {
+      setLookupError(err instanceof Error ? err.message : '사진 인식에 실패했습니다.');
+    } finally {
+      setIsLookingUp(false);
+    }
+  }, []);
+
+  const handleUploadToLedger = async (payload: UploadLedgerInput) => {
+    if (!uid) {
+      pendingUploadRef.current = payload;
+      await handleSignIn();
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      await uploadLedgerEntry(uid, payload);
+      showToast(`"${payload.productName}" 장부에 업로드되었습니다.`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : '장부 업로드에 실패했습니다.', 'err');
+    } finally {
+      setIsUploading(false);
+    }
+  };
+
+  const handleUpdateEntry = async (
+    entryId: string,
+    updates: {
+      productName: string;
+      brand: string;
+      category: string;
+      spec: string;
+      txType: TransactionType;
+      unitPrice: number;
+      quantity: number;
+      memo: string;
+      occurredDate: string;
+    }
+  ) => {
+    if (!uid) return;
+    await updateLedgerEntry(uid, entryId, updates);
+    showToast('장부 내역이 수정되었습니다.');
+  };
+
+  const handleDeleteEntry = async (entryId: string) => {
+    if (!uid) return;
+    await deleteLedgerEntry(uid, entryId);
+    showToast('장부에서 삭제되었습니다.');
+  };
+
+  const handleDeleteProduct = async (barcode: string) => {
+    if (!uid) return;
+    await deleteSavedProduct(uid, barcode);
+    showToast('단가표에서 삭제되었습니다.');
+  };
+
+  const handleSelectSavedProduct = (product: ProductItem) => {
+    setDraft({
+      found: true,
+      barcode: product.barcode,
+      name: product.name,
+      brand: product.brand,
+      category: product.category,
+      spec: product.spec,
+      unitPrice: product.unitPrice,
+      priceNote: '내 단가표에서 불러온 기준 가격',
+      source: 'custom',
+      sources: [],
+    });
+    setLookupError(null);
+    setActiveTab('scan');
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50 text-slate-900 pb-20 lg:pb-10">
+      {/* Top Bar (3-zone contract; static on mobile to respect sticky cap, sticky on desktop) */}
+      <header className="bg-white border-b border-slate-200 lg:sticky lg:top-0 z-30">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-8">
+          <a
+            href="#top"
+            onClick={(e) => {
+              e.preventDefault();
+              setActiveTab('scan');
+            }}
+            className="text-lg font-bold tracking-tight text-slate-900 whitespace-nowrap shrink-0"
+          >
+            스캔장부
+          </a>
+
+          <nav className="hidden lg:flex items-center gap-6 text-sm font-medium">
+            <button
+              type="button"
+              onClick={() => setActiveTab('scan')}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'scan'
+                  ? 'border-teal-700 text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              바코드 스캔
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('ledger')}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'ledger'
+                  ? 'border-teal-700 text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              장부 내역
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('pricebook')}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'pricebook'
+                  ? 'border-teal-700 text-slate-900'
+                  : 'border-transparent text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              내 단가표
+            </button>
+          </nav>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {!authReady ? (
+              <span className="text-xs text-slate-400 whitespace-nowrap">확인 중</span>
+            ) : user ? (
+              <div className="flex items-center gap-2.5">
+                <span className="hidden sm:inline text-xs text-slate-600 max-w-[140px] truncate">
+                  {user.displayName || user.email}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-medium text-slate-700 flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>로그아웃</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleSignIn()}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <LogIn className="w-3.5 h-3.5" />
+                <span>Google 로그인</span>
+              </button>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Workspace */}
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
+        {activeTab === 'scan' && (
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+              <div>
+                <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
+                  바코드 스캔 및 제품 가격 조회
+                </h1>
+                <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                  카메라로 바코드를 찍거나 번호를 입력하면 제품 정보와 가격을 조회해 장부에 올립니다.
+                </p>
+              </div>
+              {uid && (
+                <div className="text-xs text-slate-500 font-mono tabular-nums">
+                  오늘 장부 {entries.length.toLocaleString('ko-KR')}건 · 단가표 {products.length.toLocaleString('ko-KR')}개
+                </div>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+              <div className="lg:col-span-5">
+                <BarcodeScanner
+                  onBarcodeDetected={(code) => void handleBarcodeDetected(code)}
+                  onImageAnalyze={(b64, mime) => void handleImageAnalyze(b64, mime)}
+                  isLookingUp={isLookingUp}
+                />
+              </div>
+
+              <div className="lg:col-span-7 space-y-5">
+                <ProductLookupCard
+                  draft={draft}
+                  isLoading={isLookingUp}
+                  lookupError={lookupError}
+                  isUploading={isUploading}
+                  isAuthenticated={Boolean(uid)}
+                  onUpload={handleUploadToLedger}
+                  onReset={() => {
+                    setDraft(null);
+                    setLookupError(null);
+                  }}
+                  onManualEntry={() => {
+                    setLookupError(null);
+                    setDraft({
+                      found: false,
+                      barcode: lastScannedBarcode || `ITEM_${Date.now()}`,
+                      name: '',
+                      brand: '',
+                      category: '식품/생활',
+                      spec: '',
+                      unitPrice: 0,
+                      priceNote: '직접 입력 모드',
+                      source: 'manual',
+                      sources: [],
+                    });
+                  }}
+                />
+
+                {/* Recent Ledger Preview inside Scan View */}
+                {uid && entries.length > 0 && (
+                  <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                    <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                      <h2 className="text-xs font-semibold text-slate-700">최근 장부 업로드 내역</h2>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('ledger')}
+                        className="text-xs font-medium text-teal-700 hover:underline cursor-pointer"
+                      >
+                        전체 장부 보기
+                      </button>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {entries.slice(0, 4).map((entry) => (
+                        <div key={entry.id} className="px-4 py-3 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-slate-900 truncate">
+                              {entry.productName}
+                            </p>
+                            <p className="text-xs text-slate-500 font-mono tabular-nums truncate">
+                              {entry.occurredDate} · {entry.quantity}개 × {entry.unitPrice.toLocaleString('ko-KR')}원
+                            </p>
+                          </div>
+                          <span className="text-sm font-bold font-mono tabular-nums text-slate-900 shrink-0">
+                            {entry.totalAmount.toLocaleString('ko-KR')}원
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'ledger' && (
+          <div className="space-y-4">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">장부 내역</h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                바코드 스캔으로 업로드된 매입·매출·재고 기록을 확인하고 CSV로 내보낼 수 있습니다.
+              </p>
+            </div>
+            <LedgerPanel
+              entries={entries}
+              isLoading={ledgerLoading}
+              isAuthenticated={Boolean(uid)}
+              onSignIn={() => void handleSignIn()}
+              onUpdateEntry={handleUpdateEntry}
+              onDeleteEntry={handleDeleteEntry}
+              onGoToScan={() => setActiveTab('scan')}
+            />
+          </div>
+        )}
+
+        {activeTab === 'pricebook' && (
+          <div className="space-y-4">
+            <div>
+              <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">내 단가표</h1>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                자주 스캔하는 상품의 바코드와 기준 단가를 관리합니다.
+              </p>
+            </div>
+            <PriceBookPanel
+              products={products}
+              isLoading={productsLoading}
+              isAuthenticated={Boolean(uid)}
+              onSignIn={() => void handleSignIn()}
+              onSelectProduct={handleSelectSavedProduct}
+              onDeleteProduct={handleDeleteProduct}
+            />
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Fixed Bottom Navigation (Thumb Zone) */}
+      <nav
+        aria-label="주요 메뉴"
+        className="lg:hidden fixed bottom-0 left-0 right-0 z-40 bg-white/95 backdrop-blur-md border-t border-slate-200 pb-safe"
+      >
+        <div className="grid grid-cols-3 h-14 items-center">
+          <button
+            type="button"
+            onClick={() => setActiveTab('scan')}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+              activeTab === 'scan' ? 'text-teal-700' : 'text-slate-500'
+            }`}
+          >
+            <QrCode className="w-5 h-5" />
+            <span className="text-[11px] font-medium tracking-tight">스캔</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('ledger')}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+              activeTab === 'ledger' ? 'text-teal-700' : 'text-slate-500'
+            }`}
+          >
+            <BookOpen className="w-5 h-5" />
+            <span className="text-[11px] font-medium tracking-tight">
+              장부{entries.length > 0 ? ` (${entries.length})` : ''}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('pricebook')}
+            className={`min-h-[44px] flex flex-col items-center justify-center gap-0.5 cursor-pointer ${
+              activeTab === 'pricebook' ? 'text-teal-700' : 'text-slate-500'
+            }`}
+          >
+            <Tag className="w-5 h-5" />
+            <span className="text-[11px] font-medium tracking-tight">단가표</span>
+          </button>
+        </div>
+      </nav>
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div
+          role="status"
+          className={`fixed bottom-18 lg:bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-xl text-xs font-medium shadow-lg whitespace-nowrap ${
+            toastMessage.tone === 'err'
+              ? 'bg-rose-700 text-white'
+              : 'bg-slate-900 text-white'
+          }`}
+        >
+          {toastMessage.text}
+        </div>
+      )}
+    </div>
+  );
+}

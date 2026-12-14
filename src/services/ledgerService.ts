@@ -1,0 +1,360 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+} from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../firebase';
+import type { LedgerEntry, LookupSourceType, ProductItem, TransactionType } from '../types';
+
+export function sanitizeBarcode(raw: string): string {
+  return raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
+}
+
+export function getTodayString(): string {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const d = String(now.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function clampPrice(val: number): number {
+  if (!Number.isFinite(val) || val < 0) return 0;
+  return Math.min(1000000000, Math.round(val));
+}
+
+export function clampQuantity(val: number): number {
+  if (!Number.isFinite(val) || val < 1) return 1;
+  return Math.min(100000, Math.round(val));
+}
+
+export async function getSavedProductByBarcode(
+  uid: string,
+  rawBarcode: string
+): Promise<ProductItem | null> {
+  const barcode = sanitizeBarcode(rawBarcode);
+  if (!uid || !barcode) return null;
+  const path = `users/${uid}/products/${barcode}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid, 'products', barcode));
+    if (!snap.exists()) return null;
+    const data = snap.data();
+    return {
+      id: snap.id,
+      ownerId: String(data.ownerId ?? uid),
+      barcode: String(data.barcode ?? barcode),
+      name: String(data.name ?? ''),
+      brand: String(data.brand ?? ''),
+      category: String(data.category ?? '기타'),
+      spec: String(data.spec ?? ''),
+      unitPrice: Number(data.unitPrice ?? 0),
+      currency: 'KRW',
+      source: (data.source as LookupSourceType) || 'custom',
+      createdAt: data.createdAt,
+      updatedAt: data.updatedAt,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export function subscribeLedgerEntries(
+  uid: string,
+  onData: (entries: LedgerEntry[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/ledger`;
+  const q = query(
+    collection(db, 'users', uid, 'ledger'),
+    where('ownerId', '==', uid),
+    orderBy('createdAt', 'desc'),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: LedgerEntry[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? uid),
+          barcode: String(data.barcode ?? ''),
+          productName: String(data.productName ?? ''),
+          brand: String(data.brand ?? ''),
+          category: String(data.category ?? ''),
+          spec: String(data.spec ?? ''),
+          txType: (data.txType as TransactionType) || 'purchase',
+          unitPrice: Number(data.unitPrice ?? 0),
+          quantity: Number(data.quantity ?? 1),
+          totalAmount: Number(data.totalAmount ?? 0),
+          memo: String(data.memo ?? ''),
+          occurredDate: String(data.occurredDate ?? getTodayString()),
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        };
+      });
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeSavedProducts(
+  uid: string,
+  onData: (products: ProductItem[]) => void,
+  onError: (err: Error) => void
+): () => void {
+  const path = `users/${uid}/products`;
+  const q = query(
+    collection(db, 'users', uid, 'products'),
+    where('ownerId', '==', uid),
+    orderBy('updatedAt', 'desc'),
+    limit(200)
+  );
+  return onSnapshot(
+    q,
+    (snapshot) => {
+      const items: ProductItem[] = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ownerId: String(data.ownerId ?? uid),
+          barcode: String(data.barcode ?? d.id),
+          name: String(data.name ?? ''),
+          brand: String(data.brand ?? ''),
+          category: String(data.category ?? ''),
+          spec: String(data.spec ?? ''),
+          unitPrice: Number(data.unitPrice ?? 0),
+          currency: 'KRW',
+          source: (data.source as LookupSourceType) || 'custom',
+          createdAt: data.createdAt,
+          updatedAt: data.updatedAt,
+        };
+      });
+      onData(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        onError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export interface UploadLedgerInput {
+  barcode: string;
+  productName: string;
+  brand: string;
+  category: string;
+  spec: string;
+  txType: TransactionType;
+  unitPrice: number;
+  quantity: number;
+  memo: string;
+  occurredDate: string;
+  source: LookupSourceType;
+  saveToPriceBook?: boolean;
+}
+
+export async function uploadLedgerEntry(uid: string, input: UploadLedgerInput): Promise<void> {
+  const barcode = sanitizeBarcode(input.barcode);
+  const productName = input.productName.trim().slice(0, 120);
+  if (!uid) throw new Error('로그인이 필요합니다.');
+  if (!barcode) throw new Error('유효한 바코드 번호가 필요합니다.');
+  if (!productName) throw new Error('제품명을 입력해 주세요.');
+
+  const brand = input.brand.trim().slice(0, 80);
+  const category = (input.category.trim() || '기타').slice(0, 60);
+  const spec = input.spec.trim().slice(0, 80);
+  const memo = input.memo.trim().slice(0, 200);
+  const unitPrice = clampPrice(input.unitPrice);
+  const quantity = clampQuantity(input.quantity);
+  const totalAmount = Math.min(100000000000, unitPrice * quantity);
+  const occurredDate = /^\d{4}-\d{2}-\d{2}$/.test(input.occurredDate)
+    ? input.occurredDate
+    : getTodayString();
+
+  const entryRef = doc(collection(db, 'users', uid, 'ledger'));
+  const ledgerPath = `users/${uid}/ledger/${entryRef.id}`;
+
+  const batch = writeBatch(db);
+  batch.set(entryRef, {
+    ownerId: uid,
+    barcode,
+    productName,
+    brand,
+    category,
+    spec,
+    txType: input.txType,
+    unitPrice,
+    quantity,
+    totalAmount,
+    memo,
+    occurredDate,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (input.saveToPriceBook !== false) {
+    const productRef = doc(db, 'users', uid, 'products', barcode);
+    const existingSnap = await getDoc(productRef).catch(() => null);
+    if (existingSnap?.exists()) {
+      batch.update(productRef, {
+        name: productName,
+        brand,
+        category,
+        spec,
+        unitPrice,
+        source: input.source,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(productRef, {
+        ownerId: uid,
+        barcode,
+        name: productName,
+        brand,
+        category,
+        spec,
+        unitPrice,
+        currency: 'KRW',
+        source: input.source,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, ledgerPath);
+  }
+}
+
+export async function updateLedgerEntry(
+  uid: string,
+  entryId: string,
+  updates: {
+    productName: string;
+    brand: string;
+    category: string;
+    spec: string;
+    txType: TransactionType;
+    unitPrice: number;
+    quantity: number;
+    memo: string;
+    occurredDate: string;
+  }
+): Promise<void> {
+  const path = `users/${uid}/ledger/${entryId}`;
+  const unitPrice = clampPrice(updates.unitPrice);
+  const quantity = clampQuantity(updates.quantity);
+  const totalAmount = Math.min(100000000000, unitPrice * quantity);
+  const occurredDate = /^\d{4}-\d{2}-\d{2}$/.test(updates.occurredDate)
+    ? updates.occurredDate
+    : getTodayString();
+
+  try {
+    await updateDoc(doc(db, 'users', uid, 'ledger', entryId), {
+      productName: updates.productName.trim().slice(0, 120) || '미등록 상품',
+      brand: updates.brand.trim().slice(0, 80),
+      category: (updates.category.trim() || '기타').slice(0, 60),
+      spec: updates.spec.trim().slice(0, 80),
+      txType: updates.txType,
+      unitPrice,
+      quantity,
+      totalAmount,
+      memo: updates.memo.trim().slice(0, 200),
+      occurredDate,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteLedgerEntry(uid: string, entryId: string): Promise<void> {
+  const path = `users/${uid}/ledger/${entryId}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'ledger', entryId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function upsertSavedProduct(
+  uid: string,
+  product: {
+    barcode: string;
+    name: string;
+    brand: string;
+    category: string;
+    spec: string;
+    unitPrice: number;
+    source: LookupSourceType;
+  }
+): Promise<void> {
+  const barcode = sanitizeBarcode(product.barcode);
+  if (!barcode) throw new Error('유효한 바코드 번호가 필요합니다.');
+  const path = `users/${uid}/products/${barcode}`;
+  const ref = doc(db, 'users', uid, 'products', barcode);
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        name: product.name.trim().slice(0, 120) || '미등록 상품',
+        brand: product.brand.trim().slice(0, 80),
+        category: (product.category.trim() || '기타').slice(0, 60),
+        spec: product.spec.trim().slice(0, 80),
+        unitPrice: clampPrice(product.unitPrice),
+        source: product.source,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(ref, {
+        ownerId: uid,
+        barcode,
+        name: product.name.trim().slice(0, 120) || '미등록 상품',
+        brand: product.brand.trim().slice(0, 80),
+        category: (product.category.trim() || '기타').slice(0, 60),
+        spec: product.spec.trim().slice(0, 80),
+        unitPrice: clampPrice(product.unitPrice),
+        currency: 'KRW',
+        source: product.source,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteSavedProduct(uid: string, barcode: string): Promise<void> {
+  const clean = sanitizeBarcode(barcode);
+  const path = `users/${uid}/products/${clean}`;
+  try {
+    await deleteDoc(doc(db, 'users', uid, 'products', clean));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}

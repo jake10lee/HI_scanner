@@ -1,0 +1,425 @@
+import React, { useEffect, useRef, useState } from 'react';
+import {
+  Camera,
+  CameraOff,
+  ImagePlus,
+  Search,
+  Sparkles,
+  SwitchCamera,
+  Zap,
+} from 'lucide-react';
+import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+
+interface BarcodeScannerProps {
+  onBarcodeDetected: (barcode: string) => void;
+  onImageAnalyze: (base64: string, mimeType: string) => void;
+  isLookingUp: boolean;
+}
+
+const SUPPORTED_FORMATS = [
+  Html5QrcodeSupportedFormats.EAN_13,
+  Html5QrcodeSupportedFormats.EAN_8,
+  Html5QrcodeSupportedFormats.UPC_A,
+  Html5QrcodeSupportedFormats.UPC_E,
+  Html5QrcodeSupportedFormats.CODE_128,
+  Html5QrcodeSupportedFormats.CODE_39,
+  Html5QrcodeSupportedFormats.ITF,
+  Html5QrcodeSupportedFormats.QR_CODE,
+];
+
+const QUICK_TEST_BARCODES = [
+  { code: '8801043014809', label: '신라면' },
+  { code: '8801094012403', label: '코카콜라' },
+  { code: '8808244201043', label: '제주삼다수' },
+];
+
+function playBeep() {
+  try {
+    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(1046.5, ctx.currentTime);
+    gain.gain.setValueAtTime(0.08, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.12);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.12);
+  } catch {
+    // Ignore audio context restrictions
+  }
+}
+
+export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
+  onBarcodeDetected,
+  onImageAnalyze,
+  isLookingUp,
+}) => {
+  const scannerRegionId = 'barcode-reader-viewport';
+  const qrRef = useRef<Html5Qrcode | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastScanRef = useRef<{ code: string; time: number }>({ code: '', time: 0 });
+  const onDetectedRef = useRef(onBarcodeDetected);
+  onDetectedRef.current = onBarcodeDetected;
+
+  const [isScanning, setIsScanning] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameras, setCameras] = useState<{ id: string; label: string }[]>([]);
+  const [activeCameraIdx, setActiveCameraIdx] = useState(0);
+  const [torchOn, setTorchOn] = useState(false);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [manualCode, setManualCode] = useState('');
+  const [photoStatus, setPhotoStatus] = useState<string | null>(null);
+
+  const stopCamera = async () => {
+    const instance = qrRef.current;
+    if (!instance) return;
+    try {
+      if (instance.isScanning) {
+        await instance.stop();
+      }
+    } catch {
+      // Ignore stop error if already stopped
+    }
+    setIsScanning(false);
+    setTorchOn(false);
+    setTorchSupported(false);
+  };
+
+  const startCamera = async (preferredDeviceId?: string) => {
+    setCameraError(null);
+    setPhotoStatus(null);
+    try {
+      if (!qrRef.current) {
+        qrRef.current = new Html5Qrcode(scannerRegionId, {
+          formatsToSupport: SUPPORTED_FORMATS,
+          experimentalFeatures: {
+            useBarCodeDetectorIfSupported: true,
+          },
+          verbose: false,
+        });
+      }
+
+      if (qrRef.current.isScanning) {
+        await qrRef.current.stop();
+      }
+
+      let deviceList = cameras;
+      if (deviceList.length === 0) {
+        try {
+          const found = await Html5Qrcode.getCameras();
+          deviceList = found.map((c) => ({ id: c.id, label: c.label || '카메라' }));
+          setCameras(deviceList);
+        } catch {
+          // Ignore enumeration errors, fallback to facingMode
+        }
+      }
+
+      const cameraConfig: string | MediaTrackConstraints = preferredDeviceId
+        ? preferredDeviceId
+        : { facingMode: 'environment' };
+
+      await qrRef.current.start(
+        cameraConfig,
+        {
+          fps: 12,
+          qrbox: (viewfinderWidth: number, viewfinderHeight: number) => {
+            const w = Math.min(320, Math.floor(viewfinderWidth * 0.82));
+            const h = Math.min(180, Math.floor(viewfinderHeight * 0.45));
+            return { width: Math.max(180, w), height: Math.max(110, h) };
+          },
+          aspectRatio: 1.5,
+        },
+        (decodedText) => {
+          const cleaned = decodedText.trim();
+          const now = Date.now();
+          if (
+            cleaned &&
+            (cleaned !== lastScanRef.current.code || now - lastScanRef.current.time > 2500)
+          ) {
+            lastScanRef.current = { code: cleaned, time: now };
+            playBeep();
+            if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
+              navigator.vibrate(60);
+            }
+            onDetectedRef.current(cleaned);
+          }
+        },
+        () => {
+          // Per-frame decode miss is normal
+        }
+      );
+
+      setIsScanning(true);
+
+      try {
+        const capabilities = qrRef.current.getRunningTrackCameraCapabilities();
+        if (capabilities.torchFeature().isSupported()) {
+          setTorchSupported(true);
+        }
+      } catch {
+        setTorchSupported(false);
+      }
+    } catch (err) {
+      setIsScanning(false);
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.toLowerCase().includes('permission') || msg.toLowerCase().includes('notallowed')) {
+        setCameraError('카메라 접근 권한이 필요합니다. 브라우저 설정에서 카메라를 허용하거나 아래 사진 촬영/번호 입력을 이용해 주세요.');
+      } else if (msg.toLowerCase().includes('notfound') || msg.toLowerCase().includes('requested device not found')) {
+        setCameraError('연결된 카메라를 찾지 못했습니다. 스마트폰에서 접속하거나 바코드 사진 업로드/직접 입력을 이용해 주세요.');
+      } else {
+        setCameraError('실시간 카메라를 시작하지 못했습니다. 바코드 사진 업로드 또는 번호 직접 입력을 이용해 주세요.');
+      }
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      void stopCamera();
+    };
+  }, []);
+
+  const handleSwitchCamera = async () => {
+    if (cameras.length < 2) return;
+    const nextIdx = (activeCameraIdx + 1) % cameras.length;
+    setActiveCameraIdx(nextIdx);
+    await startCamera(cameras[nextIdx].id);
+  };
+
+  const handleToggleTorch = async () => {
+    if (!qrRef.current || !isScanning || !torchSupported) return;
+    try {
+      const next = !torchOn;
+      await qrRef.current.applyVideoConstraints({
+        advanced: [{ torch: next } as unknown as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      // Ignore torch toggle failure on unsupported tracks
+    }
+  };
+
+  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setPhotoStatus('이미지에서 바코드를 읽고 있습니다...');
+    if (isScanning) {
+      await stopCamera();
+    }
+
+    try {
+      if (!qrRef.current) {
+        qrRef.current = new Html5Qrcode(scannerRegionId, {
+          formatsToSupport: SUPPORTED_FORMATS,
+          verbose: false,
+        });
+      }
+      const decoded = await qrRef.current.scanFile(file, false);
+      if (decoded) {
+        setPhotoStatus(null);
+        playBeep();
+        onBarcodeDetected(decoded.trim());
+        return;
+      }
+    } catch {
+      // Barcode not found directly in file; fall back to Gemini Vision analysis
+    }
+
+    setPhotoStatus('바코드 숫자 인식이 어려워 AI로 제품과 가격표를 판독하고 있습니다...');
+    try {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const result = typeof reader.result === 'string' ? reader.result : '';
+        if (result) {
+          onImageAnalyze(result, file.type || 'image/jpeg');
+        }
+        setPhotoStatus(null);
+      };
+      reader.readAsDataURL(file);
+    } catch {
+      setPhotoStatus('이미지를 읽지 못했습니다. 다시 시도해 주세요.');
+    }
+  };
+
+  const handleManualSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = manualCode.trim();
+    if (!cleaned) return;
+    onBarcodeDetected(cleaned);
+  };
+
+  return (
+    <section className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+      {/* Camera Viewport Area */}
+      <div className="relative bg-slate-950 aspect-[4/3] sm:aspect-[16/10] w-full overflow-hidden flex items-center justify-center">
+        <div id={scannerRegionId} className="w-full h-full [&>video]:object-cover [&>video]:w-full [&>video]:h-full" />
+
+        {!isScanning && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-slate-950/90">
+            <div className="w-14 h-14 rounded-2xl bg-teal-950 border border-teal-800/70 flex items-center justify-center text-teal-400 mb-4">
+              <Camera className="w-7 h-7" />
+            </div>
+            <h2 className="text-base font-semibold text-white mb-1.5">
+              스마트폰 카메라로 바코드 스캔
+            </h2>
+            <p className="text-xs text-slate-300 max-w-xs leading-relaxed mb-5">
+              제품 뒷면의 바코드를 비추면 상품명과 시중 가격을 조회해 장부에 바로 올릴 수 있습니다.
+            </p>
+            <div className="flex flex-wrap items-center justify-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => void startCamera()}
+                className="min-h-[44px] px-5 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-500 active:scale-[0.98] text-white text-sm font-medium transition-all flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Camera className="w-4 h-4" />
+                <span>카메라 켜기</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[44px] px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 text-sm font-medium transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <ImagePlus className="w-4 h-4" />
+                <span>사진 찍기·불러오기</span>
+              </button>
+            </div>
+            {cameraError && (
+              <p className="mt-4 text-xs text-amber-300 max-w-sm leading-relaxed">
+                {cameraError}
+              </p>
+            )}
+          </div>
+        )}
+
+        {/* Active Scanner Overlay Controls */}
+        {isScanning && (
+          <>
+            <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+              <div className="w-[78%] max-w-[300px] h-[44%] max-h-[160px] relative">
+                <span className="absolute top-0 left-0 w-6 h-6 border-t-2 border-l-2 border-teal-400 rounded-tl-md" />
+                <span className="absolute top-0 right-0 w-6 h-6 border-t-2 border-r-2 border-teal-400 rounded-tr-md" />
+                <span className="absolute bottom-0 left-0 w-6 h-6 border-b-2 border-l-2 border-teal-400 rounded-bl-md" />
+                <span className="absolute bottom-0 right-0 w-6 h-6 border-b-2 border-r-2 border-teal-400 rounded-br-md" />
+                <div className="absolute left-2 right-2 top-1/2 h-0.5 bg-teal-400/70" />
+              </div>
+            </div>
+
+            <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+              <span className="px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-sm text-xs font-medium text-white">
+                {isLookingUp ? '제품 정보 조회 중...' : '바코드를 사각형 안에 맞춰주세요'}
+              </span>
+              <div className="flex items-center gap-2">
+                {torchSupported && (
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleTorch()}
+                    aria-label="플래시 켜기/끄기"
+                    className={`min-h-[44px] min-w-[44px] rounded-xl backdrop-blur-sm flex items-center justify-center transition-colors cursor-pointer ${
+                      torchOn
+                        ? 'bg-amber-400 text-slate-950'
+                        : 'bg-black/60 text-white hover:bg-black/80'
+                    }`}
+                  >
+                    <Zap className="w-4 h-4" />
+                  </button>
+                )}
+                {cameras.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSwitchCamera()}
+                    aria-label="카메라 전환"
+                    className="min-h-[44px] min-w-[44px] rounded-xl bg-black/60 backdrop-blur-sm text-white hover:bg-black/80 flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <SwitchCamera className="w-4 h-4" />
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void stopCamera()}
+                  aria-label="카메라 끄기"
+                  className="min-h-[44px] px-3 rounded-xl bg-black/60 backdrop-blur-sm text-white hover:bg-black/80 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  <CameraOff className="w-4 h-4" />
+                  <span>종료</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="absolute bottom-3 right-3">
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="min-h-[44px] px-3.5 rounded-xl bg-black/65 backdrop-blur-sm text-white hover:bg-black/85 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-teal-300" />
+                <span>사진으로 인식</span>
+              </button>
+            </div>
+          </>
+        )}
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="hidden"
+          onChange={handleFileChange}
+        />
+      </div>
+
+      {photoStatus && (
+        <div className="px-4 py-2.5 bg-teal-50 border-b border-teal-100 text-xs text-teal-800 font-medium">
+          {photoStatus}
+        </div>
+      )}
+
+      {/* Manual Input & Quick Sample Barcodes */}
+      <div className="p-4 space-y-3">
+        <form onSubmit={handleManualSubmit} className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <input
+              type="text"
+              inputMode="numeric"
+              value={manualCode}
+              onChange={(e) => setManualCode(e.target.value)}
+              placeholder="바코드 숫자 직접 입력 (예: 8801043014809)"
+              className="w-full min-h-[44px] pl-3.5 pr-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white transition-colors"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={isLookingUp || !manualCode.trim()}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 disabled:opacity-40 text-white text-sm font-medium transition-colors flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <Search className="w-4 h-4" />
+            <span>조회</span>
+          </button>
+        </form>
+
+        <div className="flex items-center flex-wrap gap-2 pt-0.5">
+          <span className="text-xs text-slate-500">빠른 테스트:</span>
+          {QUICK_TEST_BARCODES.map((sample) => (
+            <button
+              key={sample.code}
+              type="button"
+              disabled={isLookingUp}
+              onClick={() => {
+                setManualCode(sample.code);
+                onBarcodeDetected(sample.code);
+              }}
+              className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {sample.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+};

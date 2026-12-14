@@ -1,0 +1,135 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidBarcode(barcode) {
+      return barcode is string && barcode.size() >= 1 && barcode.size() <= 64 && barcode.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidProductItem(data, userId, barcodeParam) {
+      return data.keys().hasAll([
+          'ownerId', 'barcode', 'name', 'brand', 'category',
+          'spec', 'unitPrice', 'currency', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'barcode', 'name', 'brand', 'category',
+          'spec', 'unitPrice', 'currency', 'source', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidBarcode(data.barcode) && data.barcode == barcodeParam
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.brand is string && data.brand.size() <= 80
+        && data.category is string && data.category.size() <= 60
+        && data.spec is string && data.spec.size() <= 80
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000000
+        && data.currency is string && data.currency == 'KRW'
+        && data.source is string && data.source in ['custom', 'openfoodfacts', 'gemini_search', 'manual']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'barcode', 'productName', 'brand', 'category',
+          'spec', 'txType', 'unitPrice', 'quantity', 'totalAmount',
+          'memo', 'occurredDate', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'barcode', 'productName', 'brand', 'category',
+          'spec', 'txType', 'unitPrice', 'quantity', 'totalAmount',
+          'memo', 'occurredDate', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
+        && isValidId(data.ownerId)
+        && isValidBarcode(data.barcode)
+        && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120
+        && data.brand is string && data.brand.size() <= 80
+        && data.category is string && data.category.size() <= 60
+        && data.spec is string && data.spec.size() <= 80
+        && data.txType is string && data.txType in ['purchase', 'sale', 'inventory']
+        && data.unitPrice is number && data.unitPrice >= 0 && data.unitPrice <= 1000000000
+        && data.quantity is number && data.quantity >= 1 && data.quantity <= 100000
+        && data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000000
+        && data.memo is string && data.memo.size() <= 200
+        && data.occurredDate is string && data.occurredDate.size() == 10 && data.occurredDate.matches('^\\d{4}-\\d{2}-\\d{2}$')
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId}/products/{barcode} {
+      allow get: if isValidId(userId) && isValidBarcode(barcode) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(userId)
+        && isValidBarcode(barcode)
+        && isOwner(userId)
+        && isValidProductItem(incoming(), userId, barcode)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidBarcode(barcode)
+        && isOwner(userId)
+        && isValidProductItem(incoming(), userId, barcode)
+        && incoming().ownerId == existing().ownerId
+        && incoming().barcode == existing().barcode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'brand', 'category', 'spec', 'unitPrice', 'source', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isValidBarcode(barcode) && isOwner(userId);
+    }
+
+    match /users/{userId}/ledger/{entryId} {
+      allow get: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+      allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
+      allow create: if isValidId(userId)
+        && isValidId(entryId)
+        && isOwner(userId)
+        && isValidLedgerEntry(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isValidId(entryId)
+        && isOwner(userId)
+        && isValidLedgerEntry(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().barcode == existing().barcode
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'productName', 'brand', 'category', 'spec', 'txType',
+          'unitPrice', 'quantity', 'totalAmount', 'memo', 'occurredDate', 'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isValidId(entryId) && isOwner(userId);
+    }
+  }
+}

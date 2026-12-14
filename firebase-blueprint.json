@@ -1,0 +1,190 @@
+{
+  "entities": {
+    "ProductItem": {
+      "title": "ProductItem",
+      "description": "바코드 스캔으로 조회되거나 사용자가 등록한 상품 마스터 및 단가 정보",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "소유자 UID"
+        },
+        "barcode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "정규화된 상품 바코드 번호"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "제품명"
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "브랜드 또는 제조사"
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "품목 분류"
+        },
+        "spec": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "규격 또는 용량"
+        },
+        "unitPrice": {
+          "type": "number",
+          "description": "기준 단가 (KRW)"
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["KRW"],
+          "description": "통화 코드"
+        },
+        "source": {
+          "type": "string",
+          "enum": ["custom", "openfoodfacts", "gemini_search", "manual"],
+          "description": "정보 조회 출처"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "생성 시각 (서버 타임스탬프)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "수정 시각 (서버 타임스탬프)"
+        }
+      },
+      "required": [
+        "ownerId",
+        "barcode",
+        "name",
+        "brand",
+        "category",
+        "spec",
+        "unitPrice",
+        "currency",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "바코드 스캔 후 장부에 업로드된 입출고·매입·매출 기록",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "소유자 UID"
+        },
+        "barcode": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "상품 바코드"
+        },
+        "productName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "제품명"
+        },
+        "brand": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "브랜드"
+        },
+        "category": {
+          "type": "string",
+          "maxLength": 60,
+          "description": "분류"
+        },
+        "spec": {
+          "type": "string",
+          "maxLength": 80,
+          "description": "규격"
+        },
+        "txType": {
+          "type": "string",
+          "enum": ["purchase", "sale", "inventory"],
+          "description": "거래 구분 (매입/매출/재고)"
+        },
+        "unitPrice": {
+          "type": "number",
+          "description": "단가 (KRW)"
+        },
+        "quantity": {
+          "type": "number",
+          "description": "수량"
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "합계 금액 (KRW)"
+        },
+        "memo": {
+          "type": "string",
+          "maxLength": 200,
+          "description": "거래처 및 메모"
+        },
+        "occurredDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "거래 날짜 (YYYY-MM-DD)"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "생성 시각 (서버 타임스탬프)"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "수정 시각 (서버 타임스탬프)"
+        }
+      },
+      "required": [
+        "ownerId",
+        "barcode",
+        "productName",
+        "brand",
+        "category",
+        "spec",
+        "txType",
+        "unitPrice",
+        "quantity",
+        "totalAmount",
+        "memo",
+        "occurredDate",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/products/{barcode}": {
+      "schema": { "$ref": "#/entities/ProductItem" },
+      "description": "사용자별 저장된 상품 및 단가표 컬렉션"
+    },
+    "/users/{userId}/ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerEntry" },
+      "description": "사용자별 바코드 장부 내역 컬렉션"
+    }
+  }
+}

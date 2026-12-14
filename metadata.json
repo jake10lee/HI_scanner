@@ -1,0 +1,6 @@
+{
+  "name": "스캔장부 - 바코드 상품 조회 및 장부 관리",
+  "description": "스마트폰 카메라로 바코드를 스캔해 제품 정보와 가격을 즉시 확인하고 장부에 업로드하는 모바일·웹 통합 장부 앱",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
