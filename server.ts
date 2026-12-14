@@ -43,7 +43,12 @@ interface BarcodeLookupResult {
   source: 'openfoodfacts' | 'gemini_search' | 'manual';
   imageUrl?: string;
   sources: LookupSource[];
+  quotaExceeded?: boolean;
 }
+
+// Server-side in-memory cache to avoid redundant external/API calls for the same barcode
+const lookupCache = new Map<string, { result: BarcodeLookupResult; expiresAt: number }>();
+const CACHE_TTL_MS = 1000 * 60 * 30; // 30 minutes
 
 function extractJsonObject(raw: string): Record<string, unknown> | null {
   const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -77,6 +82,10 @@ async function fetchOpenDatabase(barcode: string): Promise<{
     {
       url: `https://world.openproductsfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json?fields=product_name,product_name_ko,brands,quantity,categories_tags,image_front_small_url`,
       page: `https://world.openproductsfacts.org/product/${encodeURIComponent(barcode)}`,
+    },
+    {
+      url: `https://world.openbeautyfacts.org/api/v2/product/${encodeURIComponent(barcode)}.json?fields=product_name,product_name_ko,brands,quantity,categories_tags,image_front_small_url`,
+      page: `https://world.openbeautyfacts.org/product/${encodeURIComponent(barcode)}`,
     },
   ];
 
@@ -123,24 +132,9 @@ async function fetchOpenDatabase(barcode: string): Promise<{
   return { found: false };
 }
 
-function formatGeminiError(err: unknown): { status: number; message: string } {
+function isQuotaError(err: unknown): boolean {
   const raw = err instanceof Error ? err.message : String(err);
-  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429') || raw.toLowerCase().includes('quota')) {
-    return {
-      status: 429,
-      message: '웹 검색 API 할당량(429)이 초과되었습니다. 아래에서 제품명과 가격을 직접 입력해 장부에 저장할 수 있습니다.',
-    };
-  }
-  if (raw.includes('API_KEY_INVALID') || raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
-    return {
-      status: 403,
-      message: 'Gemini API 키 설정을 확인해 주세요(Settings > Secrets).',
-    };
-  }
-  return {
-    status: 500,
-    message: '웹 제품 조회 중 오류가 발생했습니다. 직접 입력하여 장부에 업로드할 수 있습니다.',
-  };
+  return raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429') || raw.toLowerCase().includes('quota');
 }
 
 async function startServer() {
@@ -151,6 +145,7 @@ async function startServer() {
     let cleanBarcode = '';
     try {
       const rawBarcode = typeof req.body?.barcode === 'string' ? req.body.barcode.trim() : '';
+      const useAi = req.body?.useAi !== false;
       cleanBarcode = rawBarcode.replace(/[^a-zA-Z0-9_-]/g, '');
 
       if (!cleanBarcode || cleanBarcode.length < 3 || cleanBarcode.length > 64) {
@@ -158,31 +153,50 @@ async function startServer() {
         return;
       }
 
+      const cached = lookupCache.get(cleanBarcode);
+      if (cached && cached.expiresAt > Date.now()) {
+        res.json(cached.result);
+        return;
+      }
+
       const offResult = await fetchOpenDatabase(cleanBarcode);
-      const ai = getGeminiClient();
+      const ai = useAi ? getGeminiClient() : null;
 
       if (!ai) {
-        if (offResult.found && offResult.name) {
-          const payload: BarcodeLookupResult = {
-            found: true,
-            barcode: cleanBarcode,
-            name: offResult.name,
-            brand: offResult.brand || '',
-            category: offResult.category || '식품/생활',
-            spec: offResult.spec || '',
-            unitPrice: 0,
-            priceNote: '상품 DB에서 제품 정보를 불러왔습니다. 기준 가격은 직접 입력해 주세요.',
-            source: 'openfoodfacts',
-            imageUrl: offResult.imageUrl,
-            sources: offResult.dbUrl ? [{ title: 'Open Food Facts', uri: offResult.dbUrl }] : [],
-          };
-          res.json(payload);
-          return;
+        const payload: BarcodeLookupResult = offResult.found && offResult.name
+          ? {
+              found: true,
+              barcode: cleanBarcode,
+              name: offResult.name,
+              brand: offResult.brand || '',
+              category: offResult.category || '식품/생활',
+              spec: offResult.spec || '',
+              unitPrice: 0,
+              priceNote: useAi
+                ? '무료 상품 DB에서 제품 정보를 불러왔습니다. 단가를 직접 입력해 주세요.'
+                : '무료 상품 DB 조회 완료 (웹 AI 검색 꺼짐 — API 미소모)',
+              source: 'openfoodfacts',
+              imageUrl: offResult.imageUrl,
+              sources: offResult.dbUrl ? [{ title: 'Open Food Facts', uri: offResult.dbUrl }] : [],
+            }
+          : {
+              found: false,
+              barcode: cleanBarcode,
+              name: '',
+              brand: '',
+              category: '공구/자재',
+              spec: '',
+              unitPrice: 0,
+              priceNote: useAi
+                ? '상품 DB에 등록되지 않은 바코드입니다. 직접 입력해 저장하면 다음부터 즉시 조회됩니다.'
+                : '무료 DB에 없는 바코드입니다. 직접 입력해 저장하세요 (API 미소모).',
+              source: 'manual',
+              sources: [],
+            };
+        if (payload.found) {
+          lookupCache.set(cleanBarcode, { result: payload, expiresAt: Date.now() + CACHE_TTL_MS });
         }
-        res.status(503).json({
-          error: 'GEMINI_API_KEY가 설정되지 않아 바코드 웹 검색을 수행할 수 없습니다.',
-          barcode: cleanBarcode,
-        });
+        res.json(payload);
         return;
       }
 
@@ -190,7 +204,7 @@ async function startServer() {
         ? `참고로 Open Food Facts DB에서 확인된 정보: 제품명="${offResult.name}", 브랜드="${offResult.brand || ''}", 규격="${offResult.spec || ''}".`
         : 'Open Food Facts DB에는 해당 바코드가 등록되어 있지 않습니다.';
 
-      const prompt = `당신은 한국의 유통·편의점·마트 상품 바코드 및 소비자 가격 조회 전문가입니다.
+      const prompt = `당신은 한국의 유통·편의점·마트·공구 상품 바코드 및 소비자 가격 조회 전문가입니다.
 바코드 번호 "${cleanBarcode}"에 해당하는 실제 제품 정보와 한국 시중 평균 판매 가격(원화 KRW)을 Google 검색으로 정확히 조회하세요.
 ${hintText}
 
@@ -200,10 +214,10 @@ ${hintText}
   "found": true,
   "name": "정확한 한국어 제품명 (예: 농심 신라면 120g)",
   "brand": "브랜드 또는 제조사 (예: 농심)",
-  "category": "간단한 한국어 분류 (예: 라면/면류, 음료, 과자, 생활용품, 주류, 유제품 등)",
+  "category": "간단한 한국어 분류 (예: 라면/면류, 음료, 과자, 공구/자재, 생활용품 등)",
   "spec": "용량/규격 (예: 120g, 500ml)",
   "unitPrice": 1000,
-  "priceNote": "가격 기준 설명 (예: 편의점·대형마트 평균 소비자가 기준)"
+  "priceNote": "가격 기준 설명 (예: 시중 평균 소비자가 기준)"
 }
 \`\`\`
 주의:
@@ -272,32 +286,49 @@ ${hintText}
           sources: sources.slice(0, 4),
         };
 
+        if (result.found) {
+          lookupCache.set(cleanBarcode, { result, expiresAt: Date.now() + CACHE_TTL_MS });
+        }
         res.json(result);
       } catch (geminiErr) {
-        if (offResult.found && offResult.name) {
-          const payload: BarcodeLookupResult = {
-            found: true,
-            barcode: cleanBarcode,
-            name: offResult.name,
-            brand: offResult.brand || '',
-            category: offResult.category || '식품/생활',
-            spec: offResult.spec || '',
-            unitPrice: 0,
-            priceNote: '상품 DB에서 제품명을 찾았습니다. 단가는 직접 입력해 주세요.',
-            source: 'openfoodfacts',
-            imageUrl: offResult.imageUrl,
-            sources: offResult.dbUrl ? [{ title: 'Open Food Facts', uri: offResult.dbUrl }] : [],
-          };
-          res.json(payload);
-          return;
-        }
-        const formatted = formatGeminiError(geminiErr);
-        res.status(formatted.status).json({ error: formatted.message, barcode: cleanBarcode });
+        const quotaHit = isQuotaError(geminiErr);
+        const fallbackPayload: BarcodeLookupResult = offResult.found && offResult.name
+          ? {
+              found: true,
+              barcode: cleanBarcode,
+              name: offResult.name,
+              brand: offResult.brand || '',
+              category: offResult.category || '식품/생활',
+              spec: offResult.spec || '',
+              unitPrice: 0,
+              priceNote: quotaHit
+                ? '무료 상품 DB에서 제품명을 찾았습니다. (웹 검색 할당량 초과로 단가는 직접 입력)'
+                : '무료 상품 DB에서 제품명을 찾았습니다. 단가는 직접 입력해 주세요.',
+              source: 'openfoodfacts',
+              imageUrl: offResult.imageUrl,
+              sources: offResult.dbUrl ? [{ title: 'Open Food Facts', uri: offResult.dbUrl }] : [],
+              quotaExceeded: quotaHit,
+            }
+          : {
+              found: false,
+              barcode: cleanBarcode,
+              name: '',
+              brand: '',
+              category: '공구/자재',
+              spec: '',
+              unitPrice: 0,
+              priceNote: quotaHit
+                ? '웹 검색 API 할당량이 초과되었습니다. 아래에 직접 입력해 저장하면 다음부터 API 없이 즉시 조회됩니다.'
+                : '웹 조회에 실패했습니다. 아래에 제품명과 가격을 직접 입력해 주세요.',
+              source: 'manual',
+              sources: [],
+              quotaExceeded: quotaHit,
+            };
+        res.json(fallbackPayload);
       }
     } catch (error) {
       console.error('Barcode lookup error:', error);
-      const formatted = formatGeminiError(error);
-      res.status(formatted.status).json({ error: formatted.message, barcode: cleanBarcode });
+      res.status(500).json({ error: '바코드 조회 중 오류가 발생했습니다.', barcode: cleanBarcode });
     }
   });
 
@@ -338,7 +369,7 @@ ${hintText}
   "barcode": "사진에 바코드 숫자가 보이면 숫자만 입력, 안 보이면 빈 문자열",
   "name": "제품명",
   "brand": "브랜드",
-  "category": "분류 (예: 음료, 과자, 생활용품, 식품)",
+  "category": "분류 (예: 음료, 과자, 생활용품, 공구/자재)",
   "spec": "용량/규격",
   "unitPrice": 0,
   "priceNote": "가격표가 보이면 가격표 기준, 아니면 예상 시중가 설명"
@@ -370,8 +401,10 @@ ${hintText}
       });
     } catch (error) {
       console.error('Image analysis error:', error);
-      const message = error instanceof Error ? error.message : '이미지 인식 중 오류가 발생했습니다.';
-      res.status(500).json({ error: message });
+      const message = isQuotaError(error)
+        ? '사진 AI 인식 API 할당량이 초과되었습니다. 바코드 스캔이나 번호 직접 입력을 이용해 주세요.'
+        : '이미지 인식 중 오류가 발생했습니다.';
+      res.status(isQuotaError(error) ? 429 : 500).json({ error: message });
     }
   });
 

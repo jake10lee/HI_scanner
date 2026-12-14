@@ -10,9 +10,25 @@ import {
 } from 'lucide-react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 
+export interface QuickSampleItem {
+  barcode: string;
+  label: string;
+  name: string;
+  brand: string;
+  category: string;
+  spec: string;
+  purchasePrice: number;
+  supplier: string;
+  salePrice: number;
+  customer: string;
+}
+
 interface BarcodeScannerProps {
   onBarcodeDetected: (barcode: string) => void;
+  onQuickSample: (sample: QuickSampleItem) => void;
   onImageAnalyze: (base64: string, mimeType: string) => void;
+  useAiLookup: boolean;
+  onToggleAiLookup: (next: boolean) => void;
   isLookingUp: boolean;
 }
 
@@ -27,10 +43,43 @@ const SUPPORTED_FORMATS = [
   Html5QrcodeSupportedFormats.QR_CODE,
 ];
 
-const QUICK_TEST_BARCODES = [
-  { code: '8801043014809', label: '신라면' },
-  { code: '8801094012403', label: '코카콜라' },
-  { code: '8808244201043', label: '제주삼다수' },
+const QUICK_TEST_SAMPLES: QuickSampleItem[] = [
+  {
+    barcode: '8801043014809',
+    label: '신라면',
+    name: '농심 신라면 봉지면',
+    brand: '농심',
+    category: '라면/식품',
+    spec: '120g',
+    purchasePrice: 750,
+    supplier: '농심대리점',
+    salePrice: 1000,
+    customer: '매장소매',
+  },
+  {
+    barcode: '8801094012403',
+    label: '코카콜라',
+    name: '코카콜라 페트',
+    brand: '코카콜라',
+    category: '음료',
+    spec: '500ml',
+    purchasePrice: 1100,
+    supplier: '음료도매',
+    salePrice: 1800,
+    customer: '매장소매',
+  },
+  {
+    barcode: '8808244201043',
+    label: '제주삼다수',
+    name: '제주삼다수 생수',
+    brand: '광동제약',
+    category: '생수/음료',
+    spec: '500ml',
+    purchasePrice: 450,
+    supplier: '도매유통',
+    salePrice: 900,
+    customer: '매장소매',
+  },
 ];
 
 function playBeep() {
@@ -55,7 +104,10 @@ function playBeep() {
 
 export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
   onBarcodeDetected,
+  onQuickSample,
   onImageAnalyze,
+  useAiLookup,
+  onToggleAiLookup,
   isLookingUp,
 }) => {
   const scannerRegionId = 'barcode-reader-viewport';
@@ -268,7 +320,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
               스마트폰 카메라로 바코드 스캔
             </h2>
             <p className="text-xs text-slate-300 max-w-xs leading-relaxed mb-5">
-              제품 뒷면의 바코드를 비추면 상품명과 시중 가격을 조회해 장부에 바로 올릴 수 있습니다.
+              제품 뒷면의 바코드를 비추면 단가표와 상품 DB를 조회해 장부에 바로 올릴 수 있습니다.
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -379,7 +431,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
         </div>
       )}
 
-      {/* Manual Input & Quick Sample Barcodes */}
+      {/* Manual Input & Zero-API Quick Sample Barcodes */}
       <div className="p-4 space-y-3">
         <form onSubmit={handleManualSubmit} className="flex items-center gap-2">
           <div className="relative flex-1">
@@ -402,23 +454,37 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
           </button>
         </form>
 
-        <div className="flex items-center flex-wrap gap-2 pt-0.5">
-          <span className="text-xs text-slate-500">빠른 테스트:</span>
-          {QUICK_TEST_BARCODES.map((sample) => (
-            <button
-              key={sample.code}
-              type="button"
-              disabled={isLookingUp}
-              onClick={() => {
-                setManualCode(sample.code);
-                onBarcodeDetected(sample.code);
-              }}
-              className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {sample.label}
-            </button>
-          ))}
+        <div className="flex items-center justify-between flex-wrap gap-2 pt-0.5">
+          <div className="flex items-center flex-wrap gap-2">
+            <span className="text-xs text-slate-500">빠른 테스트 (API 미소모):</span>
+            {QUICK_TEST_SAMPLES.map((sample) => (
+              <button
+                key={sample.barcode}
+                type="button"
+                disabled={isLookingUp}
+                onClick={() => {
+                  setManualCode(sample.barcode);
+                  onQuickSample(sample);
+                }}
+                className="min-h-[36px] px-3 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {sample.label}
+              </button>
+            ))}
+          </div>
         </div>
+
+        <label className="flex items-center gap-2 pt-1 border-t border-slate-100 cursor-pointer">
+          <input
+            type="checkbox"
+            checked={useAiLookup}
+            onChange={(e) => onToggleAiLookup(e.target.checked)}
+            className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
+          />
+          <span className="text-xs text-slate-600">
+            내 단가표·무료 DB에 없을 때만 웹 AI 검색 사용 (끄면 API 소모 없음)
+          </span>
+        </label>
       </div>
     </section>
   );

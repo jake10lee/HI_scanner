@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
 import { BookOpen, LogIn, LogOut, QrCode, Tag } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
-import { BarcodeScanner } from './components/BarcodeScanner';
+import { BarcodeScanner, type QuickSampleItem } from './components/BarcodeScanner';
 import { ProductLookupCard } from './components/ProductLookupCard';
 import { LedgerPanel } from './components/LedgerPanel';
 import { PriceBookPanel } from './components/PriceBookPanel';
@@ -40,6 +40,7 @@ export default function App() {
 
   const [draft, setDraft] = useState<ProductDraft | null>(null);
   const [lastScannedBarcode, setLastScannedBarcode] = useState('');
+  const [useAiLookup, setUseAiLookup] = useState(false);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [isUploading, setIsUploading] = useState(false);
@@ -151,7 +152,7 @@ export default function App() {
       setIsLookingUp(true);
       setLookupError(null);
       try {
-        const result = await lookupProductByBarcode(barcode, uid);
+        const result = await lookupProductByBarcode(barcode, uid, { useAi: useAiLookup });
         setDraft(result);
       } catch (err) {
         setLookupError(err instanceof Error ? err.message : '제품 조회에 실패했습니다.');
@@ -159,7 +160,51 @@ export default function App() {
         setIsLookingUp(false);
       }
     },
-    [uid]
+    [uid, useAiLookup]
+  );
+
+  const handleQuickSample = useCallback(
+    (sample: QuickSampleItem) => {
+      setLastScannedBarcode(sample.barcode);
+      setLookupError(null);
+      const saved = products.find((p) => p.barcode === sample.barcode);
+      if (saved) {
+        setDraft({
+          found: true,
+          barcode: saved.barcode,
+          name: saved.name,
+          brand: saved.brand,
+          category: saved.category,
+          spec: saved.spec,
+          unitPrice: saved.unitPrice,
+          purchasePrice: saved.purchasePrice,
+          supplier: saved.supplier,
+          salePrice: saved.salePrice,
+          customer: saved.customer,
+          priceNote: '내 단가표에서 불러옴 (API 미소모)',
+          source: 'custom',
+          sources: [],
+        });
+        return;
+      }
+      setDraft({
+        found: true,
+        barcode: sample.barcode,
+        name: sample.name,
+        brand: sample.brand,
+        category: sample.category,
+        spec: sample.spec,
+        unitPrice: sample.salePrice,
+        purchasePrice: sample.purchasePrice,
+        supplier: sample.supplier,
+        salePrice: sample.salePrice,
+        customer: sample.customer,
+        priceNote: '테스트 샘플 데이터 (API 미소모)',
+        source: 'manual',
+        sources: [],
+      });
+    },
+    [products]
   );
 
   const handleImageAnalyze = useCallback(async (base64: string, mimeType: string) => {
@@ -393,7 +438,10 @@ export default function App() {
               <div className="lg:col-span-5">
                 <BarcodeScanner
                   onBarcodeDetected={(code) => void handleBarcodeDetected(code)}
+                  onQuickSample={handleQuickSample}
                   onImageAnalyze={(b64, mime) => void handleImageAnalyze(b64, mime)}
+                  useAiLookup={useAiLookup}
+                  onToggleAiLookup={setUseAiLookup}
                   isLookingUp={isLookingUp}
                 />
               </div>

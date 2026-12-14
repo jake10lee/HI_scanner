@@ -3,14 +3,15 @@ import { getSavedProductByBarcode, sanitizeBarcode } from './ledgerService';
 
 export async function lookupProductByBarcode(
   rawBarcode: string,
-  uid?: string | null
+  uid?: string | null,
+  options?: { useAi?: boolean }
 ): Promise<ProductDraft> {
   const barcode = sanitizeBarcode(rawBarcode);
   if (!barcode || barcode.length < 3) {
     throw new Error('바코드는 최소 3자리 이상의 영문/숫자여야 합니다.');
   }
 
-  // 1. 사용자 개인 단가표(Firestore) 우선 조회
+  // 1. 사용자 개인 단가표(Firestore) 우선 조회 (API 미소모)
   if (uid) {
     try {
       const saved = await getSavedProductByBarcode(uid, barcode);
@@ -27,21 +28,21 @@ export async function lookupProductByBarcode(
           supplier: saved.supplier,
           salePrice: saved.salePrice,
           customer: saved.customer,
-          priceNote: '내 단가표에 저장된 매입·매출 기준 가격',
+          priceNote: '내 단가표에 저장된 기준단가·표준가격 (API 미소모)',
           source: 'custom',
           sources: [],
         };
       }
     } catch {
-      // Fall through to web lookup if saved lookup fails
+      // Fall through to open DB / web lookup if saved lookup fails
     }
   }
 
-  // 2. 서버 바코드 조회 (OpenFoodFacts + Gemini Google Search Grounding)
+  // 2. 서버 바코드 조회 (무료 OpenFoodFacts DB 우선 + 선택적 Gemini 검색)
   const response = await fetch('/api/lookup-barcode', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ barcode }),
+    body: JSON.stringify({ barcode, useAi: options?.useAi !== false }),
   });
 
   const data = (await response.json()) as Partial<ProductDraft> & { error?: string };
