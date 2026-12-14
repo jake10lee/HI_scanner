@@ -428,6 +428,105 @@ export async function upsertSavedProduct(
   }
 }
 
+export async function bulkUpsertProducts(
+  uid: string,
+  items: {
+    barcode: string;
+    name: string;
+    brand?: string;
+    category?: string;
+    spec?: string;
+    purchasePrice: number;
+    supplier?: string;
+    salePrice: number;
+    customer?: string;
+  }[],
+  existingBarcodes: Set<string>
+): Promise<number> {
+  if (!uid) throw new Error('로그인이 필요합니다.');
+
+  const validMap = new Map<string, typeof items[number]>();
+  for (const raw of items) {
+    const barcode = sanitizeBarcode(raw.barcode);
+    const name = raw.name.trim().slice(0, 120);
+    if (!barcode || !name) continue;
+    validMap.set(barcode, { ...raw, barcode, name });
+  }
+
+  const deduped = Array.from(validMap.values());
+  if (deduped.length === 0) return 0;
+
+  const CHUNK_SIZE = 200;
+  let savedCount = 0;
+
+  for (let i = 0; i < deduped.length; i += CHUNK_SIZE) {
+    const chunk = deduped.slice(i, i + CHUNK_SIZE);
+    const batch = writeBatch(db);
+    const path = `users/${uid}/products`;
+
+    for (const item of chunk) {
+      const ref = doc(db, 'users', uid, 'products', item.barcode);
+      const purchasePrice = clampPrice(item.purchasePrice);
+      const salePrice = clampPrice(item.salePrice);
+      const repUnit = salePrice > 0 ? salePrice : purchasePrice;
+      const brand = (item.brand ?? '').trim().slice(0, 80);
+      const category = ((item.category ?? '').trim() || '공구/자재').slice(0, 60);
+      const spec = (item.spec ?? '').trim().slice(0, 80);
+      const supplier = (item.supplier ?? '').trim().slice(0, 80);
+      const customer = (item.customer ?? '').trim().slice(0, 80);
+
+      let exists = existingBarcodes.has(item.barcode);
+      if (!exists && existingBarcodes.size >= 200) {
+        const snap = await getDoc(ref).catch(() => null);
+        exists = Boolean(snap?.exists());
+      }
+
+      if (exists) {
+        batch.update(ref, {
+          name: item.name,
+          brand,
+          category,
+          spec,
+          unitPrice: repUnit,
+          purchasePrice,
+          supplier,
+          salePrice,
+          customer,
+          source: 'custom',
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.set(ref, {
+          ownerId: uid,
+          barcode: item.barcode,
+          name: item.name,
+          brand,
+          category,
+          spec,
+          unitPrice: repUnit,
+          purchasePrice,
+          supplier,
+          salePrice,
+          customer,
+          currency: 'KRW',
+          source: 'custom',
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    try {
+      await batch.commit();
+      savedCount += chunk.length;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
+    }
+  }
+
+  return savedCount;
+}
+
 export async function deleteSavedProduct(uid: string, barcode: string): Promise<void> {
   const clean = sanitizeBarcode(barcode);
   const path = `users/${uid}/products/${clean}`;
@@ -437,3 +536,4 @@ export async function deleteSavedProduct(uid: string, barcode: string): Promise<
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Check,
+  Copy,
   ExternalLink,
   Loader2,
   Minus,
@@ -73,6 +74,7 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
   const [occurredDate, setOccurredDate] = useState(getTodayString());
   const [saveToPriceBook, setSaveToPriceBook] = useState(true);
   const [uploadSuccess, setUploadSuccess] = useState(false);
+  const [copiedBarcode, setCopiedBarcode] = useState(false);
 
   useEffect(() => {
     if (!draft) return;
@@ -208,8 +210,33 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
             <span className="font-mono tabular-nums text-slate-800 font-semibold">
               {barcode || '바코드 입력 필요'}
             </span>
+            {barcode && (
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(barcode);
+                  setCopiedBarcode(true);
+                  setTimeout(() => setCopiedBarcode(false), 1800);
+                }}
+                className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 cursor-pointer"
+                title="바코드 복사"
+              >
+                <Copy className="w-3 h-3" />
+                <span>{copiedBarcode ? '복사됨' : '복사'}</span>
+              </button>
+            )}
             <span aria-hidden="true">·</span>
             <span>{sourceLabel}</span>
+            <span aria-hidden="true">·</span>
+            <a
+              href="https://ctx.cretec.kr/CtxApp/"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center gap-0.5 text-teal-700 hover:underline"
+            >
+              <span>크레텍 확인</span>
+              <ExternalLink className="w-3 h-3" />
+            </a>
             {!draft.found && (
               <>
                 <span aria-hidden="true">·</span>
@@ -308,7 +335,7 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
           <div className="sm:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                매입가 (원)
+                기준단가 / 매입가 (원)
               </label>
               <input
                 type="text"
@@ -335,7 +362,7 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                매출가 (원)
+                표준가격 / 매출가 (원)
               </label>
               <input
                 type="text"

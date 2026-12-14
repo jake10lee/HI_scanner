@@ -8,6 +8,7 @@ import { LedgerPanel } from './components/LedgerPanel';
 import { PriceBookPanel } from './components/PriceBookPanel';
 import { analyzeProductPhoto, lookupProductByBarcode } from './services/barcodeService';
 import {
+  bulkUpsertProducts,
   deleteLedgerEntry,
   deleteSavedProduct,
   subscribeLedgerEntries,
@@ -236,6 +237,26 @@ export default function App() {
     if (!uid) return;
     await upsertSavedProduct(uid, product);
     showToast(`"${product.name}" 단가표에 저장되었습니다.`);
+  };
+
+  const handleBulkImportProducts = async (
+    rows: {
+      barcode: string;
+      name: string;
+      brand?: string;
+      category?: string;
+      spec?: string;
+      purchasePrice: number;
+      supplier?: string;
+      salePrice: number;
+      customer?: string;
+    }[]
+  ) => {
+    if (!uid) return 0;
+    const existingSet = new Set(products.map((p) => p.barcode));
+    const count = await bulkUpsertProducts(uid, rows, existingSet);
+    showToast(`${count}건의 단가표가 일괄 등록되었습니다.`);
+    return count;
   };
 
   const handleDeleteProduct = async (barcode: string) => {
@@ -484,6 +505,7 @@ export default function App() {
               onSignIn={() => void handleSignIn()}
               onSelectProduct={handleSelectSavedProduct}
               onUpsertProduct={handleUpsertProduct}
+              onBulkImportProducts={handleBulkImportProducts}
               onDeleteProduct={handleDeleteProduct}
             />
           </div>
