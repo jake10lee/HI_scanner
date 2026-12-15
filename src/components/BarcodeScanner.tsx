@@ -24,6 +24,7 @@ export interface QuickSampleItem {
 }
 
 interface BarcodeScannerProps {
+  scanMode: 'price_check' | 'ledger_upload';
   onBarcodeDetected: (barcode: string) => void;
   onQuickSample: (sample: QuickSampleItem) => void;
   onImageAnalyze: (base64: string, mimeType: string) => void;
@@ -103,6 +104,7 @@ function playBeep() {
 }
 
 export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
+  scanMode,
   onBarcodeDetected,
   onQuickSample,
   onImageAnalyze,
@@ -317,10 +319,14 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
               <Camera className="w-7 h-7" />
             </div>
             <h2 className="text-base font-semibold text-white mb-1.5">
-              스마트폰 카메라로 바코드 스캔
+              {scanMode === 'price_check'
+                ? '단순 가격 조회 스캔'
+                : '장부 업로드용 바코드 스캔'}
             </h2>
             <p className="text-xs text-slate-300 max-w-xs leading-relaxed mb-5">
-              제품 뒷면의 바코드를 비추면 단가표와 상품 DB를 조회해 장부에 바로 올릴 수 있습니다.
+              {scanMode === 'price_check'
+                ? '바코드를 찍으면 장부에 올리지 않고 제품명과 표준가격·기준단가만 즉시 확인합니다.'
+                : '바코드를 찍어 수량과 거래처를 확인한 뒤 장부에 바로 업로드합니다.'}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2.5">
               <button
@@ -363,7 +369,11 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
 
             <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
               <span className="px-3 py-1.5 rounded-lg bg-black/60 backdrop-blur-sm text-xs font-medium text-white">
-                {isLookingUp ? '제품 정보 조회 중...' : '바코드를 사각형 안에 맞춰주세요'}
+                {isLookingUp
+                  ? '제품 정보 조회 중...'
+                  : scanMode === 'price_check'
+                    ? '가격 조회 중 · 바코드를 비춰주세요'
+                    : '장부 스캔 중 · 바코드를 비춰주세요'}
               </span>
               <div className="flex items-center gap-2">
                 {torchSupported && (

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { BookOpen, LogIn, LogOut, QrCode, Tag } from 'lucide-react';
+import { BookOpen, LogIn, LogOut, QrCode, Search, Tag, UploadCloud } from 'lucide-react';
 import { auth, googleProvider } from './firebase';
 import { BarcodeScanner, type QuickSampleItem } from './components/BarcodeScanner';
-import { ProductLookupCard } from './components/ProductLookupCard';
+import { ProductLookupCard, type ScanMode } from './components/ProductLookupCard';
 import { LedgerPanel } from './components/LedgerPanel';
 import { PriceBookPanel } from './components/PriceBookPanel';
 import { analyzeProductPhoto, lookupProductByBarcode } from './services/barcodeService';
@@ -38,7 +38,9 @@ export default function App() {
   const [ledgerLoading, setLedgerLoading] = useState(false);
   const [productsLoading, setProductsLoading] = useState(false);
 
+  const [scanMode, setScanMode] = useState<ScanMode>('price_check');
   const [draft, setDraft] = useState<ProductDraft | null>(null);
+  const [priceCheckHistory, setPriceCheckHistory] = useState<ProductDraft[]>([]);
   const [lastScannedBarcode, setLastScannedBarcode] = useState('');
   const [useAiLookup, setUseAiLookup] = useState(false);
   const [isLookingUp, setIsLookingUp] = useState(false);
@@ -126,14 +128,16 @@ export default function App() {
       });
   }, [uid, showToast]);
 
-  const handleSignIn = async () => {
+  const handleSignIn = async (): Promise<string | null> => {
     try {
-      await signInWithPopup(auth, googleProvider);
+      const cred = await signInWithPopup(auth, googleProvider);
+      return cred.user.uid;
     } catch (err) {
       const msg = err instanceof Error ? err.message : '로그인에 실패했습니다.';
       if (!msg.includes('popup-closed-by-user')) {
         showToast(msg, 'err');
       }
+      return null;
     }
   };
 
@@ -146,6 +150,16 @@ export default function App() {
     }
   };
 
+  const recordPriceCheckHistory = useCallback(
+    (item: ProductDraft) => {
+      if (scanMode !== 'price_check') return;
+      setPriceCheckHistory((prev) =>
+        [item, ...prev.filter((h) => h.barcode !== item.barcode)].slice(0, 8)
+      );
+    },
+    [scanMode]
+  );
+
   const handleBarcodeDetected = useCallback(
     async (barcode: string) => {
       setLastScannedBarcode(barcode);
@@ -154,13 +168,14 @@ export default function App() {
       try {
         const result = await lookupProductByBarcode(barcode, uid, { useAi: useAiLookup });
         setDraft(result);
+        recordPriceCheckHistory(result);
       } catch (err) {
         setLookupError(err instanceof Error ? err.message : '제품 조회에 실패했습니다.');
       } finally {
         setIsLookingUp(false);
       }
     },
-    [uid, useAiLookup]
+    [uid, useAiLookup, recordPriceCheckHistory]
   );
 
   const handleQuickSample = useCallback(
@@ -169,7 +184,7 @@ export default function App() {
       setLookupError(null);
       const saved = products.find((p) => p.barcode === sample.barcode);
       if (saved) {
-        setDraft({
+        const nextDraft: ProductDraft = {
           found: true,
           barcode: saved.barcode,
           name: saved.name,
@@ -184,10 +199,12 @@ export default function App() {
           priceNote: '내 단가표에서 불러옴 (API 미소모)',
           source: 'custom',
           sources: [],
-        });
+        };
+        setDraft(nextDraft);
+        recordPriceCheckHistory(nextDraft);
         return;
       }
-      setDraft({
+      const nextDraft: ProductDraft = {
         found: true,
         barcode: sample.barcode,
         name: sample.name,
@@ -202,23 +219,29 @@ export default function App() {
         priceNote: '테스트 샘플 데이터 (API 미소모)',
         source: 'manual',
         sources: [],
-      });
+      };
+      setDraft(nextDraft);
+      recordPriceCheckHistory(nextDraft);
     },
-    [products]
+    [products, recordPriceCheckHistory]
   );
 
-  const handleImageAnalyze = useCallback(async (base64: string, mimeType: string) => {
-    setIsLookingUp(true);
-    setLookupError(null);
-    try {
-      const result = await analyzeProductPhoto(base64, mimeType);
-      setDraft(result);
-    } catch (err) {
-      setLookupError(err instanceof Error ? err.message : '사진 인식에 실패했습니다.');
-    } finally {
-      setIsLookingUp(false);
-    }
-  }, []);
+  const handleImageAnalyze = useCallback(
+    async (base64: string, mimeType: string) => {
+      setIsLookingUp(true);
+      setLookupError(null);
+      try {
+        const result = await analyzeProductPhoto(base64, mimeType);
+        setDraft(result);
+        recordPriceCheckHistory(result);
+      } catch (err) {
+        setLookupError(err instanceof Error ? err.message : '사진 인식에 실패했습니다.');
+      } finally {
+        setIsLookingUp(false);
+      }
+    },
+    [recordPriceCheckHistory]
+  );
 
   const handleUploadToLedger = async (payload: UploadLedgerInput) => {
     if (!uid) {
@@ -281,6 +304,45 @@ export default function App() {
   }) => {
     if (!uid) return;
     await upsertSavedProduct(uid, product);
+    showToast(`"${product.name}" 단가표에 저장되었습니다.`);
+  };
+
+  const handleSavePriceBookOnly = async (product: {
+    barcode: string;
+    name: string;
+    brand: string;
+    category: string;
+    spec: string;
+    purchasePrice: number;
+    supplier: string;
+    salePrice: number;
+    customer: string;
+    source: LookupSourceType;
+  }) => {
+    const activeUid = uid ?? (await handleSignIn());
+    if (!activeUid) return;
+    await upsertSavedProduct(activeUid, product);
+    const updatedDraft: ProductDraft = {
+      found: true,
+      barcode: product.barcode,
+      name: product.name,
+      brand: product.brand,
+      category: product.category,
+      spec: product.spec,
+      unitPrice: product.salePrice || product.purchasePrice,
+      purchasePrice: product.purchasePrice,
+      supplier: product.supplier,
+      salePrice: product.salePrice,
+      customer: product.customer,
+      priceNote: '내 단가표에 저장된 매입·매출 기준 가격',
+      source: 'custom',
+      sources: draft?.sources ?? [],
+      imageUrl: draft?.imageUrl,
+    };
+    setDraft(updatedDraft);
+    setPriceCheckHistory((prev) =>
+      [updatedDraft, ...prev.filter((h) => h.barcode !== updatedDraft.barcode)].slice(0, 8)
+    );
     showToast(`"${product.name}" 단가표에 저장되었습니다.`);
   };
 
@@ -417,26 +479,67 @@ export default function App() {
       {/* Main Content Workspace */}
       <main className="max-w-7xl mx-auto px-4 sm:px-6 py-5 sm:py-6">
         {activeTab === 'scan' && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div className="space-y-5">
+            <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
               <div>
                 <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900">
-                  바코드 스캔 및 제품 가격 조회
+                  {scanMode === 'price_check' ? '단순 가격 조회 스캔' : '장부 업로드용 스캔'}
                 </h1>
                 <p className="text-xs sm:text-sm text-slate-500 mt-1">
-                  카메라로 바코드를 찍거나 번호를 입력하면 바코드 번호와 매입가/매입처, 매출가/매출처를 장부에 기록합니다.
+                  {scanMode === 'price_check'
+                    ? '장부에 기록하지 않고 바코드별 기준단가(매입)와 표준가격(매출)만 빠르게 확인합니다.'
+                    : '카메라로 바코드를 찍거나 번호를 입력하면 바코드 번호와 매입가/매입처, 매출가/매출처를 장부에 기록합니다.'}
                 </p>
               </div>
-              {uid && (
-                <div className="text-xs text-slate-500 font-mono tabular-nums">
-                  오늘 장부 {entries.length.toLocaleString('ko-KR')}건 · 단가표 {products.length.toLocaleString('ko-KR')}개
+
+              <div className="flex flex-col sm:items-end gap-2 shrink-0">
+                <div
+                  role="tablist"
+                  aria-label="스캔 용도 선택"
+                  className="grid grid-cols-2 sm:inline-grid p-1 bg-slate-200/80 rounded-xl gap-1"
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scanMode === 'price_check'}
+                    onClick={() => setScanMode('price_check')}
+                    className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                      scanMode === 'price_check'
+                        ? 'bg-white text-slate-900 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <Search className="w-3.5 h-3.5" />
+                    <span>단순 가격 조회</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={scanMode === 'ledger_upload'}
+                    onClick={() => setScanMode('ledger_upload')}
+                    className={`min-h-[40px] px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer ${
+                      scanMode === 'ledger_upload'
+                        ? 'bg-white text-teal-800 shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    <UploadCloud className="w-3.5 h-3.5" />
+                    <span>장부 업로드용</span>
+                  </button>
                 </div>
-              )}
+
+                {uid && (
+                  <div className="text-xs text-slate-500 font-mono tabular-nums">
+                    장부 {entries.length.toLocaleString('ko-KR')}건 · 단가표 {products.length.toLocaleString('ko-KR')}개
+                  </div>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               <div className="lg:col-span-5">
                 <BarcodeScanner
+                  scanMode={scanMode}
                   onBarcodeDetected={(code) => void handleBarcodeDetected(code)}
                   onQuickSample={handleQuickSample}
                   onImageAnalyze={(b64, mime) => void handleImageAnalyze(b64, mime)}
@@ -448,12 +551,15 @@ export default function App() {
 
               <div className="lg:col-span-7 space-y-5">
                 <ProductLookupCard
+                  scanMode={scanMode}
                   draft={draft}
                   isLoading={isLookingUp}
                   lookupError={lookupError}
                   isUploading={isUploading}
                   isAuthenticated={Boolean(uid)}
                   onUpload={handleUploadToLedger}
+                  onSavePriceBookOnly={handleSavePriceBookOnly}
+                  onSwitchToLedgerUpload={() => setScanMode('ledger_upload')}
                   onReset={() => {
                     setDraft(null);
                     setLookupError(null);
@@ -479,8 +585,57 @@ export default function App() {
                   }}
                 />
 
-                {/* Recent Ledger Preview inside Scan View */}
-                {uid && entries.length > 0 && (
+                {/* Session Price Check History (when in price_check mode) */}
+                {scanMode === 'price_check' && priceCheckHistory.length > 0 && (
+                  <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
+                    <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
+                      <h2 className="text-xs font-semibold text-slate-700">
+                        최근 가격 조회 내역 (장부 미등록)
+                      </h2>
+                      <button
+                        type="button"
+                        onClick={() => setPriceCheckHistory([])}
+                        className="text-xs font-medium text-slate-500 hover:text-slate-900 cursor-pointer"
+                      >
+                        내역 비우기
+                      </button>
+                    </div>
+                    <div className="divide-y divide-slate-100">
+                      {priceCheckHistory.map((item) => (
+                        <button
+                          key={item.barcode}
+                          type="button"
+                          onClick={() => {
+                            setDraft(item);
+                            setLookupError(null);
+                          }}
+                          className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-slate-900 truncate">
+                              {item.name || '미등록 상품'}
+                            </p>
+                            <p className="text-xs text-slate-500 font-mono tabular-nums truncate">
+                              {item.barcode} · 매입 {item.purchasePrice.toLocaleString('ko-KR')}원
+                              {item.supplier ? ` (${item.supplier})` : ''}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-xs text-slate-400">표준가격</p>
+                            <p className="text-sm font-bold font-mono tabular-nums text-teal-700">
+                              {item.salePrice > 0
+                                ? `${item.salePrice.toLocaleString('ko-KR')}원`
+                                : '미등록'}
+                            </p>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Recent Ledger Preview (when in ledger_upload mode) */}
+                {scanMode === 'ledger_upload' && uid && entries.length > 0 && (
                   <div className="bg-white border border-slate-200 rounded-2xl overflow-hidden">
                     <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
                       <h2 className="text-xs font-semibold text-slate-700">최근 장부 업로드 내역</h2>
