@@ -2,13 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Camera,
   CameraOff,
+  Eraser,
   ImagePlus,
+  KeyRound,
   Search,
+  ShieldAlert,
   Sparkles,
   SwitchCamera,
   Zap,
 } from 'lucide-react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
+import type { AiBackendVerification } from '../services/aiBackendClient';
 
 export interface QuickSampleItem {
   barcode: string;
@@ -31,6 +35,11 @@ interface BarcodeScannerProps {
   useAiLookup: boolean;
   onToggleAiLookup: (next: boolean) => void;
   isLookingUp: boolean;
+  isAuthenticated: boolean;
+  userGeminiKey: string;
+  onChangeUserGeminiKey: (next: string) => void;
+  onClearUserGeminiKey: () => void;
+  aiVerification: AiBackendVerification;
 }
 
 const SUPPORTED_FORMATS = [
@@ -111,7 +120,15 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
   useAiLookup,
   onToggleAiLookup,
   isLookingUp,
+  isAuthenticated,
+  userGeminiKey,
+  onChangeUserGeminiKey,
+  onClearUserGeminiKey,
+  aiVerification,
 }) => {
+  const backendReady = aiVerification.status === 'verified';
+  const hasUserKey = userGeminiKey.trim().length >= 20;
+  const aiReady = backendReady && isAuthenticated && hasUserKey;
   const scannerRegionId = 'barcode-reader-viewport';
   const qrRef = useRef<Html5Qrcode | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -281,10 +298,23 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
         return;
       }
     } catch {
-      // Barcode not found directly in file; fall back to Gemini Vision analysis
+      // Barcode not found directly in file
     }
 
-    setPhotoStatus('바코드 숫자 인식이 어려워 AI로 제품과 가격표를 판독하고 있습니다...');
+    if (!backendReady) {
+      setPhotoStatus(
+        '이미지에서 바코드 숫자를 찾지 못했습니다. 현재 정적 배포(서버 없음) 환경에서는 AI 사진 판독을 사용할 수 없으니 바코드 번호를 직접 입력해 주세요.'
+      );
+      return;
+    }
+    if (!isAuthenticated || !hasUserKey) {
+      setPhotoStatus(
+        '이미지에서 바코드 숫자를 찾지 못했습니다. AI 사진 판독은 Google 로그인 후 본인 Gemini API 키를 입력한 경우에만 사용할 수 있습니다.'
+      );
+      return;
+    }
+
+    setPhotoStatus('바코드 숫자 인식이 어려워 본인 Gemini 키로 제품과 가격표를 판독하고 있습니다...');
     try {
       const reader = new FileReader();
       reader.onload = () => {
@@ -419,7 +449,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
                 className="min-h-[44px] px-3.5 rounded-xl bg-black/65 backdrop-blur-sm text-white hover:bg-black/85 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5 text-teal-300" />
-                <span>사진으로 인식</span>
+                <span>{aiReady ? '사진으로 AI 인식' : '사진에서 바코드 읽기'}</span>
               </button>
             </div>
           </>
@@ -436,7 +466,7 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
       </div>
 
       {photoStatus && (
-        <div className="px-4 py-2.5 bg-teal-50 border-b border-teal-100 text-xs text-teal-800 font-medium">
+        <div className="px-4 py-2.5 bg-teal-50 border-b border-teal-100 text-xs text-teal-800 font-medium leading-relaxed">
           {photoStatus}
         </div>
       )}
@@ -484,17 +514,87 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
           </div>
         </div>
 
-        <label className="flex items-center gap-2 pt-1 border-t border-slate-100 cursor-pointer">
-          <input
-            type="checkbox"
-            checked={useAiLookup}
-            onChange={(e) => onToggleAiLookup(e.target.checked)}
-            className="w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600"
-          />
-          <span className="text-xs text-slate-600">
-            내 단가표·무료 DB에 없을 때만 웹 AI 검색 사용 (끄면 API 소모 없음)
-          </span>
-        </label>
+        {/* BYOK Gemini API Key & Backend Availability Section */}
+        <div className="pt-3 border-t border-slate-100 space-y-2.5">
+          <label
+            className={`flex items-start gap-2 ${
+              aiReady ? 'cursor-pointer' : 'cursor-not-allowed opacity-70'
+            }`}
+          >
+            <input
+              type="checkbox"
+              checked={useAiLookup && aiReady}
+              disabled={!aiReady}
+              onChange={(e) => {
+                if (!aiReady) return;
+                onToggleAiLookup(e.target.checked);
+              }}
+              className="mt-0.5 w-4 h-4 rounded border-slate-300 text-teal-700 focus:ring-teal-600 disabled:opacity-50"
+            />
+            <span className="text-xs text-slate-700 leading-relaxed">
+              내 단가표·무료 DB에 없을 때 본인 Gemini 키로 웹 AI 검색 사용
+              {!aiReady && ' (현재 비활성 · 무료 DB/단가표는 정상 작동)'}
+            </span>
+          </label>
+
+          {!backendReady ? (
+            <div className="p-3 rounded-xl bg-amber-50/80 border border-amber-200/80 text-xs text-amber-900 space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                <span>AI 기능 사용 불가 (정적 배포 · 별도 서버 필요)</span>
+              </div>
+              <p className="leading-relaxed text-amber-800">
+                {aiVerification.status === 'checking'
+                  ? 'AI 프록시 서버 지원 여부를 확인하고 있습니다...'
+                  : aiVerification.message}
+              </p>
+              <p className="text-[11px] text-amber-700 leading-relaxed">
+                보안을 위해 검증된 별도 HTTPS 백엔드 서버가 없으면 사용자 키 입력·전송이 차단됩니다. 무료 상품 DB, 내 단가표, 장부 기록, 빠른 테스트는 서버 없이 그대로 동작합니다.
+              </p>
+            </div>
+          ) : !isAuthenticated ? (
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed">
+              Google 로그인 후 본인의 Gemini Developer API 키를 입력한 경우에만 AI 기능을 사용할 수 있습니다. Google 로그인만으로 Gemini API가 자동 연결되거나 운영자 키가 제공되지는 않습니다.
+            </div>
+          ) : (
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <label
+                  htmlFor="user-gemini-key-input"
+                  className="text-xs font-semibold text-slate-800 flex items-center gap-1.5"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-teal-700" />
+                  <span>본인 Gemini API 키 (선택 · 현재 탭 메모리 전용)</span>
+                </label>
+                {userGeminiKey && (
+                  <button
+                    type="button"
+                    onClick={onClearUserGeminiKey}
+                    className="min-h-[28px] px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-100 text-[11px] font-medium text-slate-700 flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Eraser className="w-3 h-3" />
+                    <span>지우기</span>
+                  </button>
+                )}
+              </div>
+
+              <input
+                id="user-gemini-key-input"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={userGeminiKey}
+                onChange={(e) => onChangeUserGeminiKey(e.target.value)}
+                placeholder="본인 Gemini Developer API 키 입력 (AIza...)"
+                className="w-full min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs font-mono text-slate-900 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:border-teal-600"
+              />
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                입력한 키는 현재 브라우저 탭 메모리에만 유지되며 새로고침·로그아웃·계정 변경 시 즉시 삭제됩니다(DB·스토리지 미저장). AI 사용 시 본인 Google 계정에 요금이 과금될 수 있으며, 키 없이도 무료 DB·단가표·장부는 정상 작동합니다.
+              </p>
+            </div>
+          )}
+        </div>
       </div>
     </section>
   );

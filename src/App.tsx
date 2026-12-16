@@ -8,6 +8,12 @@ import { LedgerPanel } from './components/LedgerPanel';
 import { PriceBookPanel } from './components/PriceBookPanel';
 import { analyzeProductPhoto, lookupProductByBarcode } from './services/barcodeService';
 import {
+  nextUserGeminiKeyOnAuthChange,
+  redactUserKey,
+  verifyAiBackendCapabilities,
+  type AiBackendVerification,
+} from './services/aiBackendClient';
+import {
   bulkUpsertProducts,
   deleteLedgerEntry,
   deleteSavedProduct,
@@ -42,6 +48,13 @@ export default function App() {
   const [draft, setDraft] = useState<ProductDraft | null>(null);
   const [priceCheckHistory, setPriceCheckHistory] = useState<ProductDraft[]>([]);
   const [lastScannedBarcode, setLastScannedBarcode] = useState('');
+  const [userGeminiKey, setUserGeminiKey] = useState('');
+  const [aiVerification, setAiVerification] = useState<AiBackendVerification>({
+    status: 'checking',
+    baseUrl: null,
+    capabilities: null,
+    message: 'AI 백엔드 서버 상태를 확인하고 있습니다...',
+  });
   const [useAiLookup, setUseAiLookup] = useState(false);
   const [isLookingUp, setIsLookingUp] = useState(false);
   const [lookupError, setLookupError] = useState<string | null>(null);
@@ -49,12 +62,28 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<{ text: string; tone: 'ok' | 'err' } | null>(null);
 
   const pendingUploadRef = useRef<UploadLedgerInput | null>(null);
+  const prevUidRef = useRef<string | null>(null);
 
   const showToast = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
-    setToastMessage({ text, tone });
+    setToastMessage({ text: redactUserKey(text), tone });
     window.setTimeout(() => {
-      setToastMessage((prev) => (prev?.text === text ? null : prev));
+      setToastMessage((prev) => (prev?.text === redactUserKey(text) ? null : prev));
     }, 3200);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void verifyAiBackendCapabilities().then((result) => {
+      if (active) {
+        setAiVerification(result);
+        if (result.status !== 'verified') {
+          setUseAiLookup(false);
+        }
+      }
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -66,6 +95,18 @@ export default function App() {
   }, []);
 
   const uid = user?.uid ?? null;
+
+  // 로그아웃 또는 Google 계정 전환 시 메모리 내 Gemini 키 및 AI 옵션 즉시 초기화
+  useEffect(() => {
+    const prevUid = prevUidRef.current;
+    if (!uid || prevUid !== uid) {
+      setUserGeminiKey((curr) => nextUserGeminiKeyOnAuthChange(curr, prevUid, uid));
+      if (!uid || (prevUid && prevUid !== uid)) {
+        setUseAiLookup(false);
+      }
+    }
+    prevUidRef.current = uid;
+  }, [uid]);
 
   useEffect(() => {
     if (!authReady || !uid) {
@@ -142,9 +183,11 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    setUserGeminiKey('');
+    setUseAiLookup(false);
     try {
       await signOut(auth);
-      showToast('로그아웃되었습니다.');
+      showToast('로그아웃되었습니다. 입력된 API 키는 메모리에서 삭제되었습니다.');
     } catch {
       showToast('로그아웃 중 오류가 발생했습니다.', 'err');
     }
@@ -166,16 +209,24 @@ export default function App() {
       setIsLookingUp(true);
       setLookupError(null);
       try {
-        const result = await lookupProductByBarcode(barcode, uid, { useAi: useAiLookup });
+        const shouldUseAi = useAiLookup && aiVerification.status === 'verified';
+        const idToken = shouldUseAi && user ? await user.getIdToken() : null;
+        const result = await lookupProductByBarcode(barcode, uid, {
+          useAi: shouldUseAi,
+          aiVerification,
+          idToken,
+          userGeminiKey,
+        });
         setDraft(result);
         recordPriceCheckHistory(result);
       } catch (err) {
-        setLookupError(err instanceof Error ? err.message : '제품 조회에 실패했습니다.');
+        const msg = err instanceof Error ? err.message : '제품 조회에 실패했습니다.';
+        setLookupError(redactUserKey(msg, userGeminiKey));
       } finally {
         setIsLookingUp(false);
       }
     },
-    [uid, useAiLookup, recordPriceCheckHistory]
+    [uid, user, useAiLookup, aiVerification, userGeminiKey, recordPriceCheckHistory]
   );
 
   const handleQuickSample = useCallback(
@@ -231,16 +282,22 @@ export default function App() {
       setIsLookingUp(true);
       setLookupError(null);
       try {
-        const result = await analyzeProductPhoto(base64, mimeType);
+        const idToken = user ? await user.getIdToken() : null;
+        const result = await analyzeProductPhoto(base64, mimeType, {
+          aiVerification,
+          idToken,
+          userGeminiKey,
+        });
         setDraft(result);
         recordPriceCheckHistory(result);
       } catch (err) {
-        setLookupError(err instanceof Error ? err.message : '사진 인식에 실패했습니다.');
+        const msg = err instanceof Error ? err.message : '사진 인식에 실패했습니다.';
+        setLookupError(redactUserKey(msg, userGeminiKey));
       } finally {
         setIsLookingUp(false);
       }
     },
-    [recordPriceCheckHistory]
+    [user, aiVerification, userGeminiKey, recordPriceCheckHistory]
   );
 
   const handleUploadToLedger = async (payload: UploadLedgerInput) => {
@@ -546,6 +603,14 @@ export default function App() {
                   useAiLookup={useAiLookup}
                   onToggleAiLookup={setUseAiLookup}
                   isLookingUp={isLookingUp}
+                  isAuthenticated={Boolean(uid)}
+                  userGeminiKey={userGeminiKey}
+                  onChangeUserGeminiKey={setUserGeminiKey}
+                  onClearUserGeminiKey={() => {
+                    setUserGeminiKey('');
+                    setUseAiLookup(false);
+                  }}
+                  aiVerification={aiVerification}
                 />
               </div>
 
