@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
 import test from 'node:test';
 import { createServerApp } from '../serverApp.ts';
 import {
@@ -21,6 +23,8 @@ import {
   getBarcodeLookupCandidates,
   normalizeScannedBarcode,
 } from '../src/services/barcodeNormalizer.ts';
+import { parseBulkText, parsePriceNumber } from '../src/services/csvPriceBookParser.ts';
+import { resolveProductDocId } from '../src/services/ledgerService.ts';
 
 const FAKE_USER_KEY_A = 'TEST_SYNTHETIC_GEMINI_KEY_ALICE_0001';
 const FAKE_USER_KEY_B = 'TEST_SYNTHETIC_GEMINI_KEY_BOB_0002';
@@ -400,4 +404,84 @@ test('Barcode normalizer restores leading zero when UPC-A omits EAN-13 leading 0
     '013227318162',
   ]);
 });
+
+test('Cretec export CSV separates productCode from barcode across all 234 rows with Firestore-safe fields', () => {
+  const csvPath = path.resolve(
+    process.cwd(),
+    'public/assets/aistudio/_______2026-09-18_2026-12-16_673ab879.csv'
+  );
+  const rawCsv = fs.readFileSync(csvPath, 'utf8');
+  const rows = parseBulkText(rawCsv);
+
+  assert.equal(rows.length, 234);
+
+  // Row 1: 상품코드 stored in productCode, barcode stays empty (not misclassified as barcode)
+  assert.deepEqual(rows[0], {
+    barcode: '',
+    productCode: 'C 522-0326',
+    name: '4날SDS MAX비트',
+    brand: '태양파워',
+    category: '공구/자재',
+    spec: '17.5-320',
+    purchasePrice: 24004,
+    supplier: '크레텍',
+    salePrice: 35300,
+    customer: '',
+  });
+  assert.equal(resolveProductDocId(rows[0].barcode, rows[0].productCode), 'PC_C522-0326');
+
+  // Row 12: multi-pack item uses 공급단가 (7475), NOT 공급가격 (74750)
+  const gasTorch = rows.find((r) => r.productCode === 'C 137-0049');
+  assert.ok(gasTorch);
+  assert.equal(gasTorch.barcode, '');
+  assert.equal(gasTorch.name, '가스토치(다목적)');
+  assert.equal(gasTorch.purchasePrice, 7475);
+  assert.equal(gasTorch.salePrice, 11500);
+
+  // Row 15: quoted field containing comma
+  const grease = rows.find((r) => r.productCode === 'C 118-2462');
+  assert.ok(grease);
+  assert.equal(grease.spec, 'SB-CG400(400CC,SB-TGG500D포함 범용)');
+  assert.equal(grease.purchasePrice, 5472);
+
+  // Row 25: doubled quotes inside quoted CSV field
+  const shackle = rows.find((r) => r.productCode === 'C 520-7732');
+  assert.ok(shackle);
+  assert.equal(shackle.spec, '19mm (3/4")');
+
+  // Hybrid CSV with both 바코드 and 상품코드 keeps both separated
+  const hybridRows = parseBulkText(
+    '바코드,상품코드,품명,공급단가,표준가격\n8801234567890,C 522-0326,4날SDS MAX비트,24004,35300'
+  );
+  assert.equal(hybridRows.length, 1);
+  assert.equal(hybridRows[0].barcode, '8801234567890');
+  assert.equal(hybridRows[0].productCode, 'C 522-0326');
+  assert.equal(resolveProductDocId(hybridRows[0].barcode, hybridRows[0].productCode), '8801234567890');
+
+  // Verify Firestore rules constraints across all 234 rows
+  for (const row of rows) {
+    assert.equal(row.barcode, '');
+    assert.match(row.productCode, /^[a-zA-Z0-9 _-]{1,64}$/);
+    const docId = resolveProductDocId(row.barcode, row.productCode);
+    assert.match(docId, /^PC_[a-zA-Z0-9_-]{1,61}$/);
+    assert.ok(row.name.length >= 1 && row.name.length <= 120);
+    assert.ok((row.brand ?? '').length <= 80);
+    assert.ok((row.spec ?? '').length <= 80);
+    assert.ok((row.category ?? '').length <= 60);
+    assert.ok((row.supplier ?? '').length <= 80);
+    assert.ok((row.customer ?? '').length <= 80);
+    assert.ok(row.purchasePrice >= 0 && row.salePrice >= 0);
+  }
+
+  // Price parsing handles commas, currency units, and decimals cleanly
+  assert.equal(parsePriceNumber('24,004.00'), 24004);
+  assert.equal(parsePriceNumber('7,475원'), 7475);
+
+  // Cretec code lookup normalization supports spaced, hyphenated, compact, and lowercase variants
+  assert.equal(normalizeScannedBarcode('C 522-0326'), 'C522-0326');
+  assert.ok(getBarcodeLookupCandidates('C5220326').includes('C522-0326'));
+  assert.ok(getBarcodeLookupCandidates('c522-0326').includes('C522-0326'));
+  assert.ok(getBarcodeLookupCandidates('C522-0326').includes('C5220326'));
+});
+
 

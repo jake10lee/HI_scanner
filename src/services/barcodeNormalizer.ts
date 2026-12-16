@@ -28,11 +28,34 @@ export function normalizeScannedBarcode(rawText: string, format?: number): strin
 }
 
 export function getBarcodeLookupCandidates(barcode: string): string[] {
-  const candidates = [barcode];
+  const candidates: string[] = [];
+  const pushUnique = (val: string) => {
+    if (val && !candidates.includes(val)) candidates.push(val);
+  };
+
+  pushUnique(barcode);
+
   if (/^0\d{12}$/.test(barcode)) {
-    candidates.push(barcode.slice(1));
+    pushUnique(barcode.slice(1));
   } else if (/^\d{12}$/.test(barcode) && isValidUpcACheckDigit(barcode)) {
-    candidates.push(`0${barcode}`);
+    pushUnique(`0${barcode}`);
   }
+
+  if (/[a-zA-Z]/.test(barcode)) {
+    const upper = barcode.toUpperCase();
+    pushUnique(upper);
+    for (const variant of [barcode, upper]) {
+      if (variant.includes('-')) {
+        pushUnique(variant.replace(/-/g, ''));
+      } else {
+        const cretecMatch = /^([A-Za-z]\d{3})(\d{4})$/.exec(variant);
+        if (cretecMatch) {
+          pushUnique(`${cretecMatch[1]}-${cretecMatch[2]}`);
+        }
+      }
+    }
+  }
+
   return candidates;
 }
+

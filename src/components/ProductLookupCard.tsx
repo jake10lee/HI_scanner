@@ -1,17 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   Check,
   Copy,
   ExternalLink,
+  Link2,
   Loader2,
   Minus,
   Package,
   Plus,
+  Search,
   Tag,
   UploadCloud,
 } from 'lucide-react';
-import type { LookupSourceType, ProductDraft, TransactionType } from '../types';
+import type { LookupSourceType, ProductDraft, ProductItem, TransactionType } from '../types';
 import { getTodayString, resolveEffectiveUnitPrice } from '../services/ledgerService';
 
 export type ScanMode = 'price_check' | 'ledger_upload';
@@ -19,12 +21,14 @@ export type ScanMode = 'price_check' | 'ledger_upload';
 interface ProductLookupCardProps {
   scanMode: ScanMode;
   draft: ProductDraft | null;
+  savedProducts?: ProductItem[];
   isLoading: boolean;
   lookupError: string | null;
   isUploading: boolean;
   isAuthenticated: boolean;
   onUpload: (payload: {
     barcode: string;
+    productCode: string;
     productName: string;
     brand: string;
     category: string;
@@ -41,7 +45,9 @@ interface ProductLookupCardProps {
     saveToPriceBook: boolean;
   }) => Promise<void>;
   onSavePriceBookOnly: (product: {
+    docId?: string;
     barcode: string;
+    productCode: string;
     name: string;
     brand: string;
     category: string;
@@ -70,6 +76,7 @@ function formatKRW(amount: number): string {
 export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
   scanMode,
   draft,
+  savedProducts = [],
   isLoading,
   lookupError,
   isUploading,
@@ -81,6 +88,8 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
   onManualEntry,
 }) => {
   const [barcode, setBarcode] = useState('');
+  const [productCode, setProductCode] = useState('');
+  const [linkedDocId, setLinkedDocId] = useState<string | undefined>(undefined);
   const [productName, setProductName] = useState('');
   const [brand, setBrand] = useState('');
   const [category, setCategory] = useState('');
@@ -99,10 +108,14 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
   const [isSavingPriceBook, setIsSavingPriceBook] = useState(false);
   const [editingInPriceCheck, setEditingInPriceCheck] = useState(false);
   const [copiedBarcode, setCopiedBarcode] = useState(false);
+  const [linkPickerOpen, setLinkPickerOpen] = useState(false);
+  const [linkQuery, setLinkQuery] = useState('');
 
   useEffect(() => {
     if (!draft) return;
     setBarcode(draft.barcode || '');
+    setProductCode(draft.productCode || '');
+    setLinkedDocId(undefined);
     setProductName(draft.name || '');
     setBrand(draft.brand || '');
     setCategory(draft.category || '식품/생활');
@@ -117,7 +130,41 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
     setUploadSuccess(false);
     setPriceBookSaved(false);
     setEditingInPriceCheck(!draft.found);
+    setLinkPickerOpen(false);
+    setLinkQuery('');
   }, [draft]);
+
+  const linkMatches = useMemo(() => {
+    if (!linkPickerOpen || savedProducts.length === 0) return [];
+    const q = linkQuery.trim().toLowerCase();
+    const qCompact = q.replace(/[\s-]+/g, '');
+    const pool = q
+      ? savedProducts.filter(
+          (p) =>
+            p.name.toLowerCase().includes(q) ||
+            p.productCode.toLowerCase().includes(q) ||
+            p.spec.toLowerCase().includes(q) ||
+            p.brand.toLowerCase().includes(q) ||
+            (qCompact.length > 0 && p.productCode.toLowerCase().replace(/[\s-]+/g, '').includes(qCompact))
+        )
+      : savedProducts;
+    return pool.slice(0, 6);
+  }, [linkPickerOpen, linkQuery, savedProducts]);
+
+  const handleApplyLinkedProduct = (item: ProductItem) => {
+    setLinkedDocId(item.id);
+    setProductCode(item.productCode || '');
+    setProductName(item.name);
+    setBrand(item.brand);
+    setCategory(item.category || '공구/자재');
+    setSpec(item.spec);
+    setPurchasePrice(String(item.purchasePrice || item.unitPrice || 0));
+    setSupplier(item.supplier || '');
+    setSalePrice(String(item.salePrice || item.unitPrice || 0));
+    setCustomer(item.customer || '');
+    setLinkPickerOpen(false);
+    setLinkQuery('');
+  };
 
   if (isLoading) {
     return (
@@ -204,9 +251,10 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!productName.trim()) return;
+    if (!productName.trim() || (!barcode.trim() && !productCode.trim())) return;
     await onUpload({
-      barcode: barcode.trim() || `ITEM_${Date.now()}`,
+      barcode: barcode.trim(),
+      productCode: productCode.trim(),
       productName: productName.trim(),
       brand: brand.trim(),
       category: category.trim() || '기타',
@@ -228,11 +276,13 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
 
   const handleSaveToPriceBook = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!barcode.trim() || !productName.trim()) return;
+    if ((!barcode.trim() && !productCode.trim()) || !productName.trim()) return;
     setIsSavingPriceBook(true);
     try {
       await onSavePriceBookOnly({
+        docId: linkedDocId,
         barcode: barcode.trim(),
+        productCode: productCode.trim(),
         name: productName.trim(),
         brand: brand.trim(),
         category: category.trim() || '기타',
@@ -270,19 +320,27 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
 
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 text-xs text-slate-500 mb-1 flex-wrap">
+            {productCode && (
+              <>
+                <span className="font-mono tabular-nums text-teal-800 font-semibold">
+                  상품코드 {productCode}
+                </span>
+                <span aria-hidden="true">·</span>
+              </>
+            )}
             <span className="font-mono tabular-nums text-slate-800 font-semibold">
-              {barcode || '바코드 입력 필요'}
+              {barcode ? `바코드 ${barcode}` : '바코드 미등록'}
             </span>
-            {barcode && (
+            {(barcode || productCode) && (
               <button
                 type="button"
                 onClick={() => {
-                  void navigator.clipboard?.writeText(barcode);
+                  void navigator.clipboard?.writeText(barcode || productCode);
                   setCopiedBarcode(true);
                   setTimeout(() => setCopiedBarcode(false), 1800);
                 }}
                 className="inline-flex items-center gap-1 text-slate-500 hover:text-slate-900 cursor-pointer"
-                title="바코드 복사"
+                title="코드 복사"
               >
                 <Copy className="w-3 h-3" />
                 <span>{copiedBarcode ? '복사됨' : '복사'}</span>
@@ -367,7 +425,81 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
               onSubmit={handleSaveToPriceBook}
               className="p-4 rounded-xl bg-slate-50 border border-slate-200 space-y-3"
             >
+              {savedProducts.length > 0 && !draft.found && (
+                <div className="space-y-2 pb-2 border-b border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setLinkPickerOpen((v) => !v)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-teal-800 hover:underline cursor-pointer"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span>{linkPickerOpen ? '단가표 연결 닫기' : '내 단가표(상품코드) 품목 불러와 바코드 연결'}</span>
+                  </button>
+                  {linkPickerOpen && (
+                    <div className="space-y-2">
+                      <div className="relative">
+                        <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          type="text"
+                          value={linkQuery}
+                          onChange={(e) => setLinkQuery(e.target.value)}
+                          placeholder="상품코드(예: C522-0326) 또는 품명 검색"
+                          className="w-full min-h-[38px] pl-8 pr-3 py-1.5 bg-white border border-slate-200 rounded-xl text-xs"
+                        />
+                      </div>
+                      <div className="bg-white border border-slate-200 rounded-xl divide-y divide-slate-100 max-h-44 overflow-y-auto">
+                        {linkMatches.length === 0 ? (
+                          <p className="p-2.5 text-xs text-slate-500">일치하는 단가표 품목이 없습니다.</p>
+                        ) : (
+                          linkMatches.map((item) => (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => handleApplyLinkedProduct(item)}
+                              className="w-full px-3 py-2 text-left hover:bg-teal-50/60 flex items-center justify-between gap-2 text-xs cursor-pointer"
+                            >
+                              <div className="min-w-0">
+                                <div className="font-medium text-slate-900 truncate">{item.name}</div>
+                                <div className="text-[11px] text-slate-500 font-mono tabular-nums truncate">
+                                  {item.productCode ? `상품코드 ${item.productCode}` : item.barcode}
+                                  {item.spec ? ` · ${item.spec}` : ''}
+                                </div>
+                              </div>
+                              <span className="font-mono tabular-nums text-teal-800 shrink-0">
+                                매입 {formatKRW(item.purchasePrice)}
+                              </span>
+                            </button>
+                          ))
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">바코드 번호</label>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={barcode}
+                    onChange={(e) => setBarcode(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
+                    placeholder="미등록 시 비움"
+                    className="w-full min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">상품코드</label>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={productCode}
+                    onChange={(e) => setProductCode(e.target.value.replace(/[^a-zA-Z0-9 _-]/g, ''))}
+                    placeholder="예: C 522-0326"
+                    className="w-full min-h-[40px] px-3 py-1.5 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
+                  />
+                </div>
                 <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">제품명</label>
                   <input
@@ -513,20 +645,33 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">
-                  바코드 번호 <span className="text-rose-600">*</span>
+                  바코드 번호 (실물 스캔용)
                 </label>
                 <input
                   type="text"
-                  required
                   maxLength={64}
                   value={barcode}
                   onChange={(e) => setBarcode(e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''))}
-                  placeholder="예: 8801043014809"
+                  placeholder="예: 8801043014809 (미등록 시 비움)"
                   className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-600"
                 />
               </div>
 
               <div>
+                <label className="block text-xs font-medium text-slate-700 mb-1">
+                  상품코드 (거래처/양식 코드)
+                </label>
+                <input
+                  type="text"
+                  maxLength={64}
+                  value={productCode}
+                  onChange={(e) => setProductCode(e.target.value.replace(/[^a-zA-Z0-9 _-]/g, ''))}
+                  placeholder="예: C 522-0326"
+                  className="w-full min-h-[44px] px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono tabular-nums text-slate-900 focus:outline-none focus:border-teal-600"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
                 <label className="block text-xs font-medium text-slate-700 mb-1">
                   제품명 <span className="text-rose-600">*</span>
                 </label>
@@ -696,7 +841,7 @@ export const ProductLookupCard: React.FC<ProductLookupCardProps> = ({
 
               <button
                 type="submit"
-                disabled={isUploading || !productName.trim() || !barcode.trim()}
+                disabled={isUploading || !productName.trim() || (!barcode.trim() && !productCode.trim())}
                 className="min-h-[48px] px-5 py-3 rounded-xl bg-teal-700 hover:bg-teal-800 active:scale-[0.98] disabled:opacity-50 text-white text-sm font-semibold transition-all flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {isUploading ? (

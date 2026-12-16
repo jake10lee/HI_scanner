@@ -19,6 +19,7 @@ interface LedgerPanelProps {
     entryId: string,
     updates: {
       barcode: string;
+      productCode: string;
       productName: string;
       brand: string;
       category: string;
@@ -67,6 +68,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
   const [editingEntry, setEditingEntry] = useState<LedgerEntry | null>(null);
   const [editForm, setEditForm] = useState<{
     barcode: string;
+    productCode: string;
     productName: string;
     brand: string;
     category: string;
@@ -84,12 +86,17 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
 
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
+    const qCompact = q.replace(/[\s-]+/g, '');
     return entries.filter((item) => {
       if (filterType !== 'all' && item.txType !== filterType) return false;
       if (!q) return true;
       return (
         item.productName.toLowerCase().includes(q) ||
         item.barcode.toLowerCase().includes(q) ||
+        item.productCode.toLowerCase().includes(q) ||
+        (qCompact.length > 0 &&
+          (item.barcode.toLowerCase().replace(/[\s-]+/g, '').includes(qCompact) ||
+            item.productCode.toLowerCase().replace(/[\s-]+/g, '').includes(qCompact))) ||
         item.supplier.toLowerCase().includes(q) ||
         item.customer.toLowerCase().includes(q) ||
         item.brand.toLowerCase().includes(q) ||
@@ -120,6 +127,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
     setEditingEntry(entry);
     setEditForm({
       barcode: entry.barcode,
+      productCode: entry.productCode || '',
       productName: entry.productName,
       brand: entry.brand,
       category: entry.category,
@@ -142,6 +150,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
     try {
       await onUpdateEntry(editingEntry.id, {
         barcode: editForm.barcode,
+        productCode: editForm.productCode,
         productName: editForm.productName,
         brand: editForm.brand,
         category: editForm.category,
@@ -168,6 +177,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
       '날짜',
       '구분',
       '바코드번호',
+      '상품코드',
       '제품명',
       '브랜드',
       '규격',
@@ -185,6 +195,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
       r.occurredDate,
       txTypeText(r.txType),
       r.barcode,
+      r.productCode,
       r.productName,
       r.brand,
       r.spec,
@@ -257,7 +268,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="바코드, 제품명, 매입처, 매출처 검색"
+                placeholder="바코드, 상품코드, 제품명, 거래처 검색"
                 className="w-full min-h-[40px] pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-teal-600 focus:bg-white"
               />
             </div>
@@ -356,10 +367,22 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                       </span>
                       <span aria-hidden="true">·</span>
                       <span className="font-mono tabular-nums">{entry.occurredDate}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono tabular-nums text-slate-800 font-medium">
-                        {entry.barcode}
-                      </span>
+                      {entry.productCode && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums text-teal-800 font-semibold">
+                            코드 {entry.productCode}
+                          </span>
+                        </>
+                      )}
+                      {entry.barcode && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums text-slate-800 font-medium">
+                            {entry.barcode}
+                          </span>
+                        </>
+                      )}
                     </div>
                     <p className="text-sm font-semibold text-slate-900 truncate">
                       {entry.productName}
@@ -409,7 +432,7 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                   <tr className="border-b border-slate-200 bg-slate-50/70 text-xs font-medium text-slate-500">
                     <th className="py-2.5 px-4 whitespace-nowrap">날짜</th>
                     <th className="py-2.5 px-3 whitespace-nowrap">구분</th>
-                    <th className="py-2.5 px-3 whitespace-nowrap">바코드 번호</th>
+                    <th className="py-2.5 px-3 whitespace-nowrap">바코드 / 상품코드</th>
                     <th className="py-2.5 px-3 whitespace-nowrap">제품명</th>
                     <th className="py-2.5 px-3 whitespace-nowrap">매입가 / 매입처</th>
                     <th className="py-2.5 px-3 whitespace-nowrap">매출가 / 매출처</th>
@@ -427,8 +450,15 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                       <td className={`py-2.5 px-3 text-xs font-semibold whitespace-nowrap ${txTypeColor(entry.txType)}`}>
                         {txTypeText(entry.txType)}
                       </td>
-                      <td className="py-2.5 px-3 font-mono tabular-nums text-xs font-medium text-slate-800 whitespace-nowrap">
-                        {entry.barcode}
+                      <td className="py-2.5 px-3 font-mono tabular-nums text-xs whitespace-nowrap">
+                        <div className="font-medium text-slate-800">
+                          {entry.barcode || '바코드 미등록'}
+                        </div>
+                        {entry.productCode && (
+                          <div className="text-[11px] text-teal-800 font-semibold">
+                            코드 {entry.productCode}
+                          </div>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 max-w-[200px]">
                         <p className="font-medium text-slate-900 truncate">{entry.productName}</p>
@@ -530,7 +560,6 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                   <label className="block text-xs font-medium text-slate-700 mb-1">바코드 번호</label>
                   <input
                     type="text"
-                    required
                     maxLength={64}
                     value={editForm.barcode}
                     onChange={(e) =>
@@ -539,10 +568,27 @@ export const LedgerPanel: React.FC<LedgerPanelProps> = ({
                         barcode: e.target.value.replace(/[^a-zA-Z0-9_-]/g, ''),
                       })
                     }
+                    placeholder="미등록 시 비움"
                     className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
                   />
                 </div>
                 <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">상품코드</label>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={editForm.productCode}
+                    onChange={(e) =>
+                      setEditForm({
+                        ...editForm,
+                        productCode: e.target.value.replace(/[^a-zA-Z0-9 _-]/g, ''),
+                      })
+                    }
+                    placeholder="예: C 522-0326"
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">제품명</label>
                   <input
                     type="text"

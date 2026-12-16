@@ -13,18 +13,9 @@ import {
   X,
 } from 'lucide-react';
 import type { LookupSourceType, ProductItem } from '../types';
+import { parseBulkText, type BulkImportRow } from '../services/csvPriceBookParser';
 
-export interface BulkImportRow {
-  barcode: string;
-  name: string;
-  brand?: string;
-  category?: string;
-  spec?: string;
-  purchasePrice: number;
-  supplier?: string;
-  salePrice: number;
-  customer?: string;
-}
+export type { BulkImportRow };
 
 interface PriceBookPanelProps {
   products: ProductItem[];
@@ -33,7 +24,9 @@ interface PriceBookPanelProps {
   onSignIn: () => void;
   onSelectProduct: (product: ProductItem) => void;
   onUpsertProduct: (product: {
+    docId?: string;
     barcode: string;
+    productCode: string;
     name: string;
     brand: string;
     category: string;
@@ -45,109 +38,11 @@ interface PriceBookPanelProps {
     source: LookupSourceType;
   }) => Promise<void>;
   onBulkImportProducts: (rows: BulkImportRow[]) => Promise<number>;
-  onDeleteProduct: (barcode: string) => Promise<void>;
+  onDeleteProduct: (productId: string) => Promise<void>;
 }
 
 function formatKRW(amount: number): string {
   return `${Math.round(amount).toLocaleString('ko-KR')}원`;
-}
-
-function parseDelimitedLine(line: string, delimiter: string): string[] {
-  const result: string[] = [];
-  let cur = '';
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
-        cur += '"';
-        i++;
-      } else {
-        inQuotes = !inQuotes;
-      }
-    } else if (ch === delimiter && !inQuotes) {
-      result.push(cur.trim());
-      cur = '';
-    } else {
-      cur += ch;
-    }
-  }
-  result.push(cur.trim());
-  return result;
-}
-
-function parsePriceNumber(val: string | undefined): number {
-  if (!val) return 0;
-  const cleaned = val.replace(/[^0-9]/g, '');
-  return cleaned ? Number(cleaned) : 0;
-}
-
-function parseBulkText(rawText: string): BulkImportRow[] {
-  const lines = rawText
-    .replace(/^\uFEFF/, '')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter((l) => l.length > 0);
-  if (lines.length === 0) return [];
-
-  const delimiter = lines[0].includes('\t') ? '\t' : ',';
-  const firstCols = parseDelimitedLine(lines[0], delimiter).map((c) => c.toLowerCase());
-
-  const hasHeader = firstCols.some(
-    (c) =>
-      c.includes('바코드') ||
-      c.includes('barcode') ||
-      c.includes('품명') ||
-      c.includes('제품명') ||
-      c.includes('기준단가') ||
-      c.includes('표준가격')
-  );
-
-  let idxBarcode = 0;
-  let idxName = 1;
-  let idxBrand = -1;
-  let idxCategory = -1;
-  let idxSpec = -1;
-  let idxPurchase = 2;
-  let idxSupplier = 3;
-  let idxSale = 4;
-  let idxCustomer = 5;
-
-  if (hasHeader) {
-    idxBarcode = firstCols.findIndex((c) => c.includes('바코드') || c.includes('barcode'));
-    idxName = firstCols.findIndex((c) => c.includes('품명') || c.includes('제품명') || c.includes('상품명') || c === 'name');
-    idxBrand = firstCols.findIndex((c) => c.includes('브랜드') || c.includes('제조사') || c === 'brand');
-    idxCategory = firstCols.findIndex((c) => c.includes('분류') || c.includes('카테고리') || c === 'category');
-    idxSpec = firstCols.findIndex((c) => c.includes('규격') || c.includes('용량') || c === 'spec');
-    idxPurchase = firstCols.findIndex((c) => c.includes('기준단가') || c.includes('매입가') || c.includes('매입단가'));
-    idxSupplier = firstCols.findIndex((c) => c.includes('매입처') || c.includes('공급처'));
-    idxSale = firstCols.findIndex((c) => c.includes('표준가격') || c.includes('매출가') || c.includes('소비자가') || c.includes('판매가'));
-    idxCustomer = firstCols.findIndex((c) => c.includes('매출처') || c.includes('거래처'));
-  }
-
-  const startRow = hasHeader ? 1 : 0;
-  const rows: BulkImportRow[] = [];
-
-  for (let i = startRow; i < lines.length; i++) {
-    const cols = parseDelimitedLine(lines[i], delimiter);
-    const barcode = (idxBarcode >= 0 ? cols[idxBarcode] : cols[0])?.replace(/[^a-zA-Z0-9_-]/g, '') ?? '';
-    const name = (idxName >= 0 ? cols[idxName] : cols[1])?.trim() ?? '';
-    if (!barcode || !name) continue;
-
-    rows.push({
-      barcode,
-      name,
-      brand: idxBrand >= 0 ? cols[idxBrand] ?? '' : '',
-      category: idxCategory >= 0 ? cols[idxCategory] ?? '공구/자재' : '공구/자재',
-      spec: idxSpec >= 0 ? cols[idxSpec] ?? '' : '',
-      purchasePrice: idxPurchase >= 0 ? parsePriceNumber(cols[idxPurchase]) : 0,
-      supplier: idxSupplier >= 0 ? cols[idxSupplier] ?? '' : '크레텍',
-      salePrice: idxSale >= 0 ? parsePriceNumber(cols[idxSale]) : 0,
-      customer: idxCustomer >= 0 ? cols[idxCustomer] ?? '' : '',
-    });
-  }
-
-  return rows;
 }
 
 export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
@@ -165,7 +60,9 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
   const [isNewMode, setIsNewMode] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [form, setForm] = useState({
+    docId: '',
     barcode: '',
+    productCode: '',
     name: '',
     brand: '',
     category: '공구/자재',
@@ -183,15 +80,24 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
   const [importError, setImportError] = useState<string | null>(null);
   const csvInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [deleteTarget, setDeleteTarget] = useState<ProductItem | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
+
   const parsedPreview = useMemo(() => parseBulkText(importText), [importText]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return products;
+    const qCompact = q.replace(/[\s-]+/g, '');
     return products.filter(
       (p) =>
         p.name.toLowerCase().includes(q) ||
         p.barcode.toLowerCase().includes(q) ||
+        p.productCode.toLowerCase().includes(q) ||
+        (qCompact.length > 0 &&
+          (p.barcode.toLowerCase().replace(/[\s-]+/g, '').includes(qCompact) ||
+            p.productCode.toLowerCase().replace(/[\s-]+/g, '').includes(qCompact))) ||
+        p.spec.toLowerCase().includes(q) ||
         p.supplier.toLowerCase().includes(q) ||
         p.customer.toLowerCase().includes(q) ||
         p.brand.toLowerCase().includes(q) ||
@@ -202,7 +108,9 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
   const openCreateModal = () => {
     setIsNewMode(true);
     setForm({
+      docId: '',
       barcode: '',
+      productCode: '',
       name: '',
       brand: '',
       category: '공구/자재',
@@ -216,10 +124,23 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
     setModalOpen(true);
   };
 
+  const handleConfirmDelete = async () => {
+    if (!deleteTarget) return;
+    setIsDeleting(true);
+    try {
+      await onDeleteProduct(deleteTarget.id);
+      setDeleteTarget(null);
+    } finally {
+      setIsDeleting(false);
+    }
+  };
+
   const openEditModal = (item: ProductItem) => {
     setIsNewMode(false);
     setForm({
+      docId: item.id,
       barcode: item.barcode,
+      productCode: item.productCode || '',
       name: item.name,
       brand: item.brand,
       category: item.category || '기타',
@@ -235,11 +156,13 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.barcode.trim() || !form.name.trim()) return;
+    if ((!form.barcode.trim() && !form.productCode.trim()) || !form.name.trim()) return;
     setIsSaving(true);
     try {
       await onUpsertProduct({
+        docId: form.docId || undefined,
         barcode: form.barcode,
+        productCode: form.productCode,
         name: form.name,
         brand: form.brand,
         category: form.category,
@@ -279,9 +202,9 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
     const csv =
       '\uFEFF' +
       [
-        '바코드,제품명,브랜드,분류,규격,기준단가(매입가),매입처,표준가격(매출가),매출처',
-        '8801234567890,보쉬 충전드릴 드라이버,보쉬,전동공구,12V,115000,크레텍,145000,일반소매',
-        '8809876543210,계양 그라인더 4인치,계양,전동공구,100mm,58000,크레텍,75000,현장납품',
+        '바코드,상품코드,제품명,브랜드,분류,규격,기준단가(매입가),매입처,표준가격(매출가),매출처',
+        '8801234567890,C 522-0326,4날SDS MAX비트,태양파워,공구/자재,17.5-320,24004,크레텍,35300,일반소매',
+        ',C 137-0049,가스토치(다목적),코베아,공구/자재,KGT-2009N,7475,크레텍,11500,현장납품',
       ].join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -294,7 +217,7 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
 
   const handleConfirmImport = async () => {
     if (parsedPreview.length === 0) {
-      setImportError('인식된 유효한 품목이 없습니다. 바코드와 제품명 열을 확인해 주세요.');
+      setImportError('인식된 유효한 품목이 없습니다. 바코드(또는 상품코드)와 품명 열을 확인해 주세요.');
       return;
     }
     setIsImporting(true);
@@ -315,10 +238,10 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
       <div className="p-4 border-b border-slate-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-slate-900">
-            내 단가표 (바코드 · 기준단가/표준가격 마스터)
+            내 단가표 (바코드 · 상품코드 · 단가 마스터)
           </h2>
           <p className="text-xs text-slate-500 mt-0.5">
-            크레텍 등 거래처 단가표를 CSV/엑셀로 한 번에 등록해 두면 바코드 스캔 즉시 기준단가(매입가)와 표준가격(매출가)이 반영됩니다.
+            크레텍 상품코드와 실물 바코드 번호를 따로 분류해 저장하며, 스캔/조회 시 기준단가(매입가)와 표준가격(매출가)을 불러옵니다.
           </p>
         </div>
 
@@ -329,7 +252,7 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="바코드, 품명, 거래처 검색"
+              placeholder="상품코드, 바코드, 품명, 거래처 검색"
               className="w-full min-h-[40px] pl-9 pr-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:border-teal-600 focus:bg-white"
             />
           </div>
@@ -391,7 +314,7 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
                 : null;
             return (
               <div
-                key={item.barcode}
+                key={item.id}
                 className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-slate-50/70 transition-colors"
               >
                 <button
@@ -400,8 +323,14 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
                   className="flex-1 min-w-0 text-left cursor-pointer space-y-1"
                 >
                   <div className="flex items-center gap-2 text-xs text-slate-500 flex-wrap">
-                    <span className="font-mono tabular-nums text-slate-800 font-semibold">
-                      {item.barcode}
+                    {item.productCode && (
+                      <span className="font-mono tabular-nums text-teal-800 font-semibold">
+                        상품코드 {item.productCode}
+                      </span>
+                    )}
+                    {item.productCode && <span aria-hidden="true">·</span>}
+                    <span className="font-mono tabular-nums text-slate-700 font-medium">
+                      {item.barcode ? `바코드 ${item.barcode}` : '바코드 미등록'}
                     </span>
                     <span aria-hidden="true">·</span>
                     <span>{item.category || '기타'}</span>
@@ -450,7 +379,7 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onDeleteProduct(item.barcode)}
+                    onClick={() => setDeleteTarget(item)}
                     aria-label="단가표에서 삭제"
                     className="min-h-[40px] min-w-[40px] rounded-xl hover:bg-rose-50 text-slate-400 hover:text-rose-600 flex items-center justify-center cursor-pointer"
                   >
@@ -486,22 +415,36 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-medium text-slate-700 mb-1">
-                    바코드 번호 <span className="text-rose-600">*</span>
+                    바코드 번호 (실물 스캔용)
                   </label>
                   <input
                     type="text"
-                    required
-                    disabled={!isNewMode}
+                    disabled={!isNewMode && !form.docId.startsWith('PC_') && Boolean(form.barcode)}
                     maxLength={64}
                     value={form.barcode}
                     onChange={(e) =>
                       setForm({ ...form, barcode: e.target.value.replace(/[^a-zA-Z0-9_-]/g, '') })
                     }
-                    placeholder="바코드 숫자/영문"
+                    placeholder="예: 8801043014809 (미등록 시 비움)"
                     className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums disabled:bg-slate-100"
                   />
                 </div>
                 <div>
+                  <label className="block text-xs font-medium text-slate-700 mb-1">
+                    상품코드 (거래처/양식 코드)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={64}
+                    value={form.productCode}
+                    onChange={(e) =>
+                      setForm({ ...form, productCode: e.target.value.replace(/[^a-zA-Z0-9 _-]/g, '') })
+                    }
+                    placeholder="예: C 522-0326"
+                    className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm font-mono tabular-nums"
+                  />
+                </div>
+                <div className="sm:col-span-2">
                   <label className="block text-xs font-medium text-slate-700 mb-1">
                     제품명 <span className="text-rose-600">*</span>
                   </label>
@@ -511,7 +454,7 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
                     maxLength={120}
                     value={form.name}
                     onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="예: 보쉬 충전드릴 GSR 120"
+                    placeholder="예: 4날SDS MAX비트"
                     className="w-full min-h-[44px] px-3 py-2 border border-slate-200 rounded-xl text-sm"
                   />
                 </div>
@@ -641,14 +584,14 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
-              엑셀이나 크레텍 주문내역에서 정리한 CSV 파일을 올리거나 표 내용을 그대로 복사해 붙여넣으면, 스캔 시 즉시 해당 기준단가와 표준가격이 적용됩니다.
+              크레텍 이력상품조회 CSV(상품코드, 품명, 규격, 브랜드, 표준가격, 공급단가)나 일반 바코드 단가표 CSV를 수정 없이 그대로 올리면 스캔/조회 시 즉시 매입단가(공급단가)와 표준가격이 자동 입력됩니다.
             </p>
 
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => csvInputRef.current?.click()}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span>CSV 파일 선택</span>
@@ -656,7 +599,7 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
               <button
                 type="button"
                 onClick={handleDownloadSample}
-                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1.5 cursor-pointer"
+                className="min-h-[40px] px-3.5 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Download className="w-3.5 h-3.5" />
                 <span>샘플 양식 받기</span>
@@ -672,23 +615,57 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                CSV 내용 또는 엑셀 복사 붙여넣기 (열 순서: 바코드, 제품명, 기준단가, 매입처, 표준가격, 매출처)
+                CSV 내용 또는 엑셀 복사 붙여넣기 (크레텍 양식 · 일반 바코드 양식 모두 자동 인식)
               </label>
               <textarea
                 rows={6}
                 value={importText}
                 onChange={(e) => setImportText(e.target.value)}
-                placeholder={'바코드,제품명,기준단가(매입가),매입처,표준가격(매출가),매출처\n8801234567890,보쉬 충전드릴,115000,크레텍,145000,일반소매'}
+                placeholder={'상품코드,품명,규격,브랜드,표준가격,공급단가\nC 522-0326,4날SDS MAX비트,17.5-320,태양파워,35300,24004'}
                 className="w-full p-3 border border-slate-200 rounded-xl text-xs font-mono tabular-nums focus:outline-none focus:border-teal-600"
               />
             </div>
 
-            <div className="flex items-center justify-between text-xs text-slate-600">
-              <span>인식된 품목: <strong className="font-mono tabular-nums text-slate-900">{parsedPreview.length}건</strong></span>
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs text-slate-600">
+                <span>인식된 품목: <strong className="font-mono tabular-nums text-slate-900">{parsedPreview.length}건</strong></span>
+                {parsedPreview.length > 0 && (
+                  <span className="text-slate-500">상위 {Math.min(5, parsedPreview.length)}건 미리보기</span>
+                )}
+              </div>
+
               {parsedPreview.length > 0 && (
-                <span className="text-slate-500 truncate max-w-[260px]">
-                  예: {parsedPreview[0].barcode} · {parsedPreview[0].name}
-                </span>
+                <div className="border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/60 overflow-hidden">
+                  {parsedPreview.slice(0, 5).map((row, idx) => (
+                    <div
+                      key={`${row.barcode || row.productCode}-${idx}`}
+                      className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          {row.productCode && (
+                            <span className="font-mono tabular-nums font-semibold text-teal-800">
+                              상품코드 {row.productCode}
+                            </span>
+                          )}
+                          <span className="font-mono tabular-nums text-slate-600">
+                            {row.barcode ? `바코드 ${row.barcode}` : '바코드 미등록'}
+                          </span>
+                          <span className="font-medium text-slate-800 truncate">{row.name}</span>
+                        </div>
+                        {(row.spec || row.brand) && (
+                          <p className="text-[11px] text-slate-500 truncate">
+                            {[row.brand, row.spec].filter(Boolean).join(' · ')}
+                          </p>
+                        )}
+                      </div>
+                      <div className="text-right font-mono tabular-nums shrink-0 text-[11px] text-slate-700">
+                        <div>매입 {formatKRW(row.purchasePrice)}</div>
+                        <div className="text-slate-500">표준 {formatKRW(row.salePrice)}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
             </div>
 
@@ -712,6 +689,75 @@ export const PriceBookPanel: React.FC<PriceBookPanelProps> = ({
               >
                 <Check className="w-4 h-4" />
                 <span>{isImporting ? '등록 중...' : `${parsedPreview.length}건 일괄 등록`}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Delete Confirmation Modal */}
+      {deleteTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pricebook-delete-title"
+          className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4"
+        >
+          <div className="w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-2xl border border-slate-200 p-5 space-y-4">
+            <div className="w-10 h-1.5 bg-slate-300 rounded-full mx-auto sm:hidden" />
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 id="pricebook-delete-title" className="text-base font-semibold text-slate-900">
+                  단가표 품목을 삭제할까요?
+                </h3>
+                <p className="text-xs text-slate-500 mt-1 leading-relaxed">
+                  삭제한 품목은 단가표에서 제거되며, 이미 장부에 저장된 거래 내역에는 영향을 주지 않습니다.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeleteTarget(null)}
+                aria-label="닫기"
+                className="min-h-[40px] min-w-[40px] rounded-xl hover:bg-slate-100 flex items-center justify-center text-slate-500 shrink-0 cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1">
+              <div className="text-xs font-mono tabular-nums font-semibold text-slate-700 flex flex-wrap gap-2">
+                {deleteTarget.productCode && (
+                  <span className="text-teal-800">상품코드 {deleteTarget.productCode}</span>
+                )}
+                <span>{deleteTarget.barcode ? `바코드 ${deleteTarget.barcode}` : '바코드 미등록'}</span>
+              </div>
+              <div className="text-sm font-semibold text-slate-900 truncate">
+                {deleteTarget.name}
+                {deleteTarget.brand ? ` (${deleteTarget.brand})` : ''}
+              </div>
+              <div className="text-xs text-slate-600 font-mono tabular-nums">
+                기준단가 {formatKRW(deleteTarget.purchasePrice)} · 표준가격 {formatKRW(deleteTarget.salePrice)}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => setDeleteTarget(null)}
+                className="flex-1 min-h-[44px] rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-medium whitespace-nowrap cursor-pointer"
+              >
+                취소
+              </button>
+              <button
+                type="button"
+                disabled={isDeleting}
+                onClick={() => void handleConfirmDelete()}
+                className="flex-1 min-h-[44px] rounded-xl bg-rose-600 hover:bg-rose-700 disabled:opacity-50 text-white text-sm font-semibold flex items-center justify-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <Trash2 className="w-4 h-4" />
+                <span>{isDeleting ? '삭제 중...' : '삭제하기'}</span>
               </button>
             </div>
           </div>

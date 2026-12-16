@@ -23,7 +23,11 @@ service cloud.firestore {
     }
 
     function isValidBarcode(barcode) {
-      return barcode is string && barcode.size() >= 1 && barcode.size() <= 64 && barcode.matches('^[a-zA-Z0-9_\\-]+$');
+      return barcode is string && barcode.size() <= 64 && (barcode == '' || barcode.matches('^[a-zA-Z0-9_\\-]+$'));
+    }
+
+    function isValidProductCode(productCode) {
+      return productCode is string && productCode.size() <= 64 && productCode.matches('^[a-zA-Z0-9 _\\-]*$');
     }
 
     function incoming() {
@@ -34,20 +38,23 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isValidProductItem(data, userId, barcodeParam) {
+    function isValidProductItem(data, userId, productId) {
       return data.keys().hasAll([
-          'ownerId', 'barcode', 'name', 'brand', 'category',
+          'ownerId', 'barcode', 'productCode', 'name', 'brand', 'category',
           'spec', 'unitPrice', 'purchasePrice', 'supplier',
           'salePrice', 'customer', 'currency', 'source', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'barcode', 'name', 'brand', 'category',
+          'ownerId', 'barcode', 'productCode', 'name', 'brand', 'category',
           'spec', 'unitPrice', 'purchasePrice', 'supplier',
           'salePrice', 'customer', 'currency', 'source', 'createdAt', 'updatedAt'
         ])
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
         && isValidId(data.ownerId)
-        && isValidBarcode(data.barcode) && data.barcode == barcodeParam
+        && isValidBarcode(data.barcode)
+        && isValidProductCode(data.productCode)
+        && (data.barcode.size() >= 1 || data.productCode.size() >= 1)
+        && (data.barcode == '' ? productId.matches('^PC_[a-zA-Z0-9_\\-]+$') : (productId == data.barcode || productId.matches('^PC_[a-zA-Z0-9_\\-]+$')))
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
         && data.brand is string && data.brand.size() <= 80
         && data.category is string && data.category.size() <= 60
@@ -65,13 +72,13 @@ service cloud.firestore {
 
     function isValidLedgerEntry(data, userId) {
       return data.keys().hasAll([
-          'ownerId', 'barcode', 'productName', 'brand', 'category',
+          'ownerId', 'barcode', 'productCode', 'productName', 'brand', 'category',
           'spec', 'txType', 'unitPrice', 'purchasePrice', 'supplier',
           'salePrice', 'customer', 'quantity', 'totalAmount',
           'memo', 'occurredDate', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'barcode', 'productName', 'brand', 'category',
+          'ownerId', 'barcode', 'productCode', 'productName', 'brand', 'category',
           'spec', 'txType', 'unitPrice', 'purchasePrice', 'supplier',
           'salePrice', 'customer', 'quantity', 'totalAmount',
           'memo', 'occurredDate', 'createdAt', 'updatedAt'
@@ -79,6 +86,8 @@ service cloud.firestore {
         && data.ownerId is string && data.ownerId == request.auth.uid && data.ownerId == userId
         && isValidId(data.ownerId)
         && isValidBarcode(data.barcode)
+        && isValidProductCode(data.productCode)
+        && (data.barcode.size() >= 1 || data.productCode.size() >= 1)
         && data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 120
         && data.brand is string && data.brand.size() <= 80
         && data.category is string && data.category.size() <= 60
@@ -97,29 +106,28 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    match /users/{userId}/products/{barcode} {
-      allow get: if isValidId(userId) && isValidBarcode(barcode) && isOwner(userId);
+    match /users/{userId}/products/{productId} {
+      allow get: if isValidId(userId) && isValidId(productId) && isOwner(userId);
       allow list: if isValidId(userId) && isOwner(userId) && resource.data.ownerId == request.auth.uid;
       allow create: if isValidId(userId)
-        && isValidBarcode(barcode)
+        && isValidId(productId)
         && isOwner(userId)
-        && isValidProductItem(incoming(), userId, barcode)
+        && isValidProductItem(incoming(), userId, productId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
       allow update: if isValidId(userId)
-        && isValidBarcode(barcode)
+        && isValidId(productId)
         && isOwner(userId)
-        && isValidProductItem(incoming(), userId, barcode)
+        && isValidProductItem(incoming(), userId, productId)
         && incoming().ownerId == existing().ownerId
-        && incoming().barcode == existing().barcode
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'name', 'brand', 'category', 'spec', 'unitPrice',
+          'barcode', 'productCode', 'name', 'brand', 'category', 'spec', 'unitPrice',
           'purchasePrice', 'supplier', 'salePrice', 'customer',
           'source', 'updatedAt'
         ]);
-      allow delete: if isValidId(userId) && isValidBarcode(barcode) && isOwner(userId);
+      allow delete: if isValidId(userId) && isValidId(productId) && isOwner(userId);
     }
 
     match /users/{userId}/ledger/{entryId} {
@@ -139,7 +147,7 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'barcode', 'productName', 'brand', 'category', 'spec', 'txType',
+          'barcode', 'productCode', 'productName', 'brand', 'category', 'spec', 'txType',
           'unitPrice', 'purchasePrice', 'supplier', 'salePrice', 'customer',
           'quantity', 'totalAmount', 'memo', 'occurredDate', 'updatedAt'
         ]);

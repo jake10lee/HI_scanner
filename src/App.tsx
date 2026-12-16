@@ -1,8 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, signInWithPopup, signOut, type User } from 'firebase/auth';
-import { BookOpen, LogIn, LogOut, QrCode, Search, Tag, UploadCloud } from 'lucide-react';
+import {
+  AlertTriangle,
+  BookOpen,
+  LogIn,
+  LogOut,
+  QrCode,
+  RotateCcw,
+  Search,
+  Tag,
+  UploadCloud,
+  X,
+} from 'lucide-react';
 import { auth, googleProvider } from './firebase';
 import { BarcodeScanner, type QuickSampleItem } from './components/BarcodeScanner';
+import { BarcodeScannerScreen } from './components/BarcodeScannerScreen';
 import { ProductLookupCard, type ScanMode } from './components/ProductLookupCard';
 import { LedgerPanel } from './components/LedgerPanel';
 import { PriceBookPanel } from './components/PriceBookPanel';
@@ -45,6 +57,9 @@ export default function App() {
   const [productsLoading, setProductsLoading] = useState(false);
 
   const [scanMode, setScanMode] = useState<ScanMode>('price_check');
+  const [isScannerOpen, setIsScannerOpen] = useState(false);
+  const [manualCode, setManualCode] = useState('');
+  const [scanErrorPopup, setScanErrorPopup] = useState<string | null>(null);
   const [draft, setDraft] = useState<ProductDraft | null>(null);
   const [priceCheckHistory, setPriceCheckHistory] = useState<ProductDraft[]>([]);
   const [lastScannedBarcode, setLastScannedBarcode] = useState('');
@@ -63,6 +78,7 @@ export default function App() {
 
   const pendingUploadRef = useRef<UploadLedgerInput | null>(null);
   const prevUidRef = useRef<string | null>(null);
+  const manualInputRef = useRef<HTMLInputElement | null>(null);
 
   const showToast = useCallback((text: string, tone: 'ok' | 'err' = 'ok') => {
     setToastMessage({ text: redactUserKey(text), tone });
@@ -196,8 +212,9 @@ export default function App() {
   const recordPriceCheckHistory = useCallback(
     (item: ProductDraft) => {
       if (scanMode !== 'price_check') return;
+      const itemKey = item.barcode || item.productCode;
       setPriceCheckHistory((prev) =>
-        [item, ...prev.filter((h) => h.barcode !== item.barcode)].slice(0, 8)
+        [item, ...prev.filter((h) => (h.barcode || h.productCode) !== itemKey)].slice(0, 8)
       );
     },
     [scanMode]
@@ -205,6 +222,7 @@ export default function App() {
 
   const handleBarcodeDetected = useCallback(
     async (barcode: string) => {
+      setManualCode(barcode);
       setLastScannedBarcode(barcode);
       setIsLookingUp(true);
       setLookupError(null);
@@ -220,13 +238,31 @@ export default function App() {
         setDraft(result);
         recordPriceCheckHistory(result);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '제품 조회에 실패했습니다.';
-        setLookupError(redactUserKey(msg, userGeminiKey));
+        const msg = redactUserKey(
+          err instanceof Error ? err.message : '제품 조회에 실패했습니다.',
+          userGeminiKey
+        );
+        setLookupError(msg);
+        setScanErrorPopup(msg);
       } finally {
         setIsLookingUp(false);
       }
     },
     [uid, user, useAiLookup, aiVerification, userGeminiKey, recordPriceCheckHistory]
+  );
+
+  const handleOpenScanner = useCallback(() => {
+    setScanErrorPopup(null);
+    setLookupError(null);
+    setIsScannerOpen(true);
+  }, []);
+
+  const handleScanError = useCallback(
+    (message: string) => {
+      setIsScannerOpen(false);
+      setScanErrorPopup(redactUserKey(message, userGeminiKey));
+    },
+    [userGeminiKey]
   );
 
   const handleQuickSample = useCallback(
@@ -238,6 +274,7 @@ export default function App() {
         const nextDraft: ProductDraft = {
           found: true,
           barcode: saved.barcode,
+          productCode: saved.productCode,
           name: saved.name,
           brand: saved.brand,
           category: saved.category,
@@ -258,6 +295,7 @@ export default function App() {
       const nextDraft: ProductDraft = {
         found: true,
         barcode: sample.barcode,
+        productCode: '',
         name: sample.name,
         brand: sample.brand,
         category: sample.category,
@@ -288,11 +326,19 @@ export default function App() {
           idToken,
           userGeminiKey,
         });
+        if (result.barcode) {
+          setManualCode(result.barcode);
+          setLastScannedBarcode(result.barcode);
+        }
         setDraft(result);
         recordPriceCheckHistory(result);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : '사진 인식에 실패했습니다.';
-        setLookupError(redactUserKey(msg, userGeminiKey));
+        const msg = redactUserKey(
+          err instanceof Error ? err.message : '사진 인식에 실패했습니다.',
+          userGeminiKey
+        );
+        setLookupError(msg);
+        setScanErrorPopup(msg);
       } finally {
         setIsLookingUp(false);
       }
@@ -310,7 +356,7 @@ export default function App() {
     setIsUploading(true);
     try {
       await uploadLedgerEntry(uid, payload);
-      showToast(`"${payload.productName}" (${payload.barcode}) 장부에 업로드되었습니다.`);
+      showToast(`"${payload.productName}" (${payload.barcode || payload.productCode}) 장부에 업로드되었습니다.`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : '장부 업로드에 실패했습니다.', 'err');
     } finally {
@@ -322,6 +368,7 @@ export default function App() {
     entryId: string,
     updates: {
       barcode: string;
+      productCode: string;
       productName: string;
       brand: string;
       category: string;
@@ -348,7 +395,9 @@ export default function App() {
   };
 
   const handleUpsertProduct = async (product: {
+    docId?: string;
     barcode: string;
+    productCode: string;
     name: string;
     brand: string;
     category: string;
@@ -365,7 +414,9 @@ export default function App() {
   };
 
   const handleSavePriceBookOnly = async (product: {
+    docId?: string;
     barcode: string;
+    productCode: string;
     name: string;
     brand: string;
     category: string;
@@ -382,6 +433,7 @@ export default function App() {
     const updatedDraft: ProductDraft = {
       found: true,
       barcode: product.barcode,
+      productCode: product.productCode,
       name: product.name,
       brand: product.brand,
       category: product.category,
@@ -396,9 +448,10 @@ export default function App() {
       sources: draft?.sources ?? [],
       imageUrl: draft?.imageUrl,
     };
+    const updatedKey = updatedDraft.barcode || updatedDraft.productCode;
     setDraft(updatedDraft);
     setPriceCheckHistory((prev) =>
-      [updatedDraft, ...prev.filter((h) => h.barcode !== updatedDraft.barcode)].slice(0, 8)
+      [updatedDraft, ...prev.filter((h) => (h.barcode || h.productCode) !== updatedKey)].slice(0, 8)
     );
     showToast(`"${product.name}" 단가표에 저장되었습니다.`);
   };
@@ -406,6 +459,7 @@ export default function App() {
   const handleBulkImportProducts = async (
     rows: {
       barcode: string;
+      productCode?: string;
       name: string;
       brand?: string;
       category?: string;
@@ -417,15 +471,15 @@ export default function App() {
     }[]
   ) => {
     if (!uid) return 0;
-    const existingSet = new Set(products.map((p) => p.barcode));
+    const existingSet = new Set(products.map((p) => p.id));
     const count = await bulkUpsertProducts(uid, rows, existingSet);
     showToast(`${count}건의 단가표가 일괄 등록되었습니다.`);
     return count;
   };
 
-  const handleDeleteProduct = async (barcode: string) => {
+  const handleDeleteProduct = async (productId: string) => {
     if (!uid) return;
-    await deleteSavedProduct(uid, barcode);
+    await deleteSavedProduct(uid, productId);
     showToast('단가표에서 삭제되었습니다.');
   };
 
@@ -433,6 +487,7 @@ export default function App() {
     setDraft({
       found: true,
       barcode: product.barcode,
+      productCode: product.productCode,
       name: product.name,
       brand: product.brand,
       category: product.category,
@@ -597,7 +652,12 @@ export default function App() {
               <div className="lg:col-span-5">
                 <BarcodeScanner
                   scanMode={scanMode}
+                  manualCode={manualCode}
+                  onChangeManualCode={setManualCode}
+                  manualInputRef={manualInputRef}
+                  onOpenScanner={handleOpenScanner}
                   onBarcodeDetected={(code) => void handleBarcodeDetected(code)}
+                  onScanError={handleScanError}
                   onQuickSample={handleQuickSample}
                   onImageAnalyze={(b64, mime) => void handleImageAnalyze(b64, mime)}
                   useAiLookup={useAiLookup}
@@ -618,6 +678,7 @@ export default function App() {
                 <ProductLookupCard
                   scanMode={scanMode}
                   draft={draft}
+                  savedProducts={products}
                   isLoading={isLookingUp}
                   lookupError={lookupError}
                   isUploading={isUploading}
@@ -634,6 +695,7 @@ export default function App() {
                     setDraft({
                       found: false,
                       barcode: lastScannedBarcode || `ITEM_${Date.now()}`,
+                      productCode: '',
                       name: '',
                       brand: '',
                       category: '공구/자재',
@@ -668,7 +730,7 @@ export default function App() {
                     <div className="divide-y divide-slate-100">
                       {priceCheckHistory.map((item) => (
                         <button
-                          key={item.barcode}
+                          key={item.barcode || item.productCode}
                           type="button"
                           onClick={() => {
                             setDraft(item);
@@ -681,7 +743,10 @@ export default function App() {
                               {item.name || '미등록 상품'}
                             </p>
                             <p className="text-xs text-slate-500 font-mono tabular-nums truncate">
-                              {item.barcode} · 매입 {item.purchasePrice.toLocaleString('ko-KR')}원
+                              {[item.productCode && `코드 ${item.productCode}`, item.barcode && `바코드 ${item.barcode}`]
+                                .filter(Boolean)
+                                .join(' · ')}{' '}
+                              · 매입 {item.purchasePrice.toLocaleString('ko-KR')}원
                               {item.supplier ? ` (${item.supplier})` : ''}
                             </p>
                           </div>
@@ -720,7 +785,10 @@ export default function App() {
                               {entry.productName}
                             </p>
                             <p className="text-xs text-slate-500 font-mono tabular-nums truncate">
-                              {entry.barcode} · {entry.occurredDate} · {entry.quantity}개
+                              {[entry.productCode && `코드 ${entry.productCode}`, entry.barcode]
+                                .filter(Boolean)
+                                .join(' · ')}{' '}
+                              · {entry.occurredDate} · {entry.quantity}개
                               {entry.supplier ? ` · 매입:${entry.supplier}` : ''}
                               {entry.customer ? ` · 매출:${entry.customer}` : ''}
                             </p>
@@ -822,6 +890,88 @@ export default function App() {
           </button>
         </div>
       </nav>
+
+      {/* Fullscreen Barcode Scanner View */}
+      <BarcodeScannerScreen
+        isOpen={isScannerOpen}
+        scanMode={scanMode}
+        canUseAiPhoto={
+          aiVerification.status === 'verified' &&
+          Boolean(uid) &&
+          userGeminiKey.trim().length >= 20
+        }
+        onScanSuccess={(code) => {
+          setIsScannerOpen(false);
+          setActiveTab('scan');
+          void handleBarcodeDetected(code);
+        }}
+        onScanError={handleScanError}
+        onImageAnalyze={(b64, mime) => {
+          setIsScannerOpen(false);
+          setActiveTab('scan');
+          void handleImageAnalyze(b64, mime);
+        }}
+        onClose={() => setIsScannerOpen(false)}
+      />
+
+      {/* Scan Recognition Error Popup Modal */}
+      {scanErrorPopup && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="scan-error-modal-title"
+          className="fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="w-full max-w-sm bg-white border border-slate-200 rounded-2xl p-5 shadow-xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 text-rose-700">
+                <div className="w-9 h-9 rounded-xl bg-rose-50 border border-rose-200 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <h2 id="scan-error-modal-title" className="text-base font-bold text-slate-900">
+                  바코드 인식 오류
+                </h2>
+              </div>
+              <button
+                type="button"
+                aria-label="닫기"
+                onClick={() => setScanErrorPopup(null)}
+                className="min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 flex items-center justify-center cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-sm text-slate-600 leading-relaxed break-words">
+              {scanErrorPopup}
+            </p>
+
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setScanErrorPopup(null);
+                  window.setTimeout(() => manualInputRef.current?.focus(), 60);
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium whitespace-nowrap cursor-pointer"
+              >
+                직접 입력
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setScanErrorPopup(null);
+                  setIsScannerOpen(true);
+                }}
+                className="min-h-[44px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>다시 스캔</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Toast Notification */}
       {toastMessage && (

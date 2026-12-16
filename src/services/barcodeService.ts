@@ -44,6 +44,7 @@ export async function fetchOpenDatabaseDirect(
       return {
         found: true,
         barcode,
+        productCode: '',
         name: rawName.slice(0, 120),
         brand: (p.brands || '').split(',')[0].trim().slice(0, 80),
         category: rawCat.slice(0, 60) || '식품/생활',
@@ -66,6 +67,7 @@ export async function fetchOpenDatabaseDirect(
   return {
     found: false,
     barcode,
+    productCode: '',
     name: '',
     brand: '',
     category: '공구/자재',
@@ -107,6 +109,7 @@ export async function lookupProductByBarcode(
         return {
           found: true,
           barcode: saved.barcode,
+          productCode: saved.productCode,
           name: saved.name,
           brand: saved.brand,
           category: saved.category,
@@ -156,6 +159,7 @@ export async function lookupProductByBarcode(
     return {
       found: Boolean(data.found),
       barcode: data.barcode || barcode,
+      productCode: '',
       name: data.name || '',
       brand: data.brand || '',
       category: data.category || '식품/생활',
@@ -198,6 +202,7 @@ export async function lookupProductByBarcode(
       return {
         found: Boolean(data.found),
         barcode: data.barcode || barcode,
+        productCode: '',
         name: data.name || '',
         brand: data.brand || '',
         category: data.category || '식품/생활',
@@ -259,6 +264,7 @@ export async function analyzeProductPhoto(
   return {
     found: Boolean(data.found),
     barcode: data.barcode || '',
+    productCode: '',
     name: data.name || '',
     brand: data.brand || '',
     category: data.category || '기타',

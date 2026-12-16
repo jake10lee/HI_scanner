@@ -2,7 +2,7 @@
   "entities": {
     "ProductItem": {
       "title": "ProductItem",
-      "description": "바코드 스캔으로 조회되거나 사용자가 등록한 상품 마스터(매입가/매입처, 매출가/매출처 포함)",
+      "description": "바코드 스캔으로 조회되거나 사용자가 등록한 상품 마스터(바코드 번호와 상품코드를 분리 관리하며 매입가/매입처, 매출가/매출처 포함)",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -14,10 +14,17 @@
         },
         "barcode": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "정규화된 상품 바코드 번호"
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$",
+          "description": "정규화된 상품 바코드 번호 (바코드 미등록 시 빈 문자열)"
+        },
+        "productCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9 _\\-]*$",
+          "description": "거래처/양식 상품코드 (예: C 522-0326, 바코드 번호와 별도 분류)"
         },
         "name": {
           "type": "string",
@@ -86,6 +93,7 @@
       "required": [
         "ownerId",
         "barcode",
+        "productCode",
         "name",
         "brand",
         "category",
@@ -103,7 +111,7 @@
     },
     "LedgerEntry": {
       "title": "LedgerEntry",
-      "description": "바코드 번호와 매입가/매입처, 매출가/매출처가 기록되는 장부 내역",
+      "description": "바코드 번호·상품코드와 매입가/매입처, 매출가/매출처가 기록되는 장부 내역",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -115,10 +123,17 @@
         },
         "barcode": {
           "type": "string",
-          "minLength": 1,
+          "minLength": 0,
           "maxLength": 64,
-          "pattern": "^[a-zA-Z0-9_\\-]+$",
-          "description": "상품 바코드 번호"
+          "pattern": "^([a-zA-Z0-9_\\-]+)?$",
+          "description": "상품 바코드 번호 (미등록 시 빈 문자열)"
+        },
+        "productCode": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9 _\\-]*$",
+          "description": "거래처/양식 상품코드 (바코드와 별도 분류)"
         },
         "productName": {
           "type": "string",
@@ -202,6 +217,7 @@
       "required": [
         "ownerId",
         "barcode",
+        "productCode",
         "productName",
         "brand",
         "category",
@@ -222,7 +238,7 @@
     }
   },
   "firestore": {
-    "/users/{userId}/products/{barcode}": {
+    "/users/{userId}/products/{productId}": {
       "schema": { "$ref": "#/entities/ProductItem" },
       "description": "사용자별 저장된 상품 및 매입·매출 단가표 컬렉션"
     },

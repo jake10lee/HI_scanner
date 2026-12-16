@@ -10,6 +10,7 @@ export interface LookupReference {
 export interface ProductDraft {
   found: boolean;
   barcode: string;
+  productCode: string;
   name: string;
   brand: string;
   category: string;
@@ -29,6 +30,7 @@ export interface ProductItem {
   id: string;
   ownerId: string;
   barcode: string;
+  productCode: string;
   name: string;
   brand: string;
   category: string;
@@ -48,6 +50,7 @@ export interface LedgerEntry {
   id: string;
   ownerId: string;
   barcode: string;
+  productCode: string;
   productName: string;
   brand: string;
   category: string;
