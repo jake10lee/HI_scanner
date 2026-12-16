@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { Html5Qrcode, Html5QrcodeSupportedFormats } from 'html5-qrcode';
 import type { AiBackendVerification } from '../services/aiBackendClient';
+import { normalizeScannedBarcode } from '../services/barcodeNormalizer';
 
 export interface QuickSampleItem {
   barcode: string;
@@ -204,14 +205,18 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
           },
           aspectRatio: 1.5,
         },
-        (decodedText) => {
-          const cleaned = decodedText.trim();
+        (decodedText, decodedResult) => {
+          const cleaned = normalizeScannedBarcode(
+            decodedText,
+            decodedResult?.result?.format?.format
+          );
           const now = Date.now();
           if (
             cleaned &&
             (cleaned !== lastScanRef.current.code || now - lastScanRef.current.time > 2500)
           ) {
             lastScanRef.current = { code: cleaned, time: now };
+            setManualCode(cleaned);
             playBeep();
             if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
               navigator.vibrate(60);
@@ -290,11 +295,16 @@ export const BarcodeScanner: React.FC<BarcodeScannerProps> = ({
           verbose: false,
         });
       }
-      const decoded = await qrRef.current.scanFile(file, false);
-      if (decoded) {
+      const decodedResult = await qrRef.current.scanFileV2(file, false);
+      const normalized = normalizeScannedBarcode(
+        decodedResult?.decodedText || '',
+        decodedResult?.result?.format?.format
+      );
+      if (normalized) {
         setPhotoStatus(null);
+        setManualCode(normalized);
         playBeep();
-        onBarcodeDetected(decoded.trim());
+        onBarcodeDetected(normalized);
         return;
       }
     } catch {

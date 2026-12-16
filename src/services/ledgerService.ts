@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import type { LedgerEntry, LookupSourceType, ProductItem, TransactionType } from '../types';
+import { getBarcodeLookupCandidates } from './barcodeNormalizer';
 
 export function sanitizeBarcode(raw: string): string {
   return raw.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64);
@@ -44,33 +45,37 @@ export async function getSavedProductByBarcode(
 ): Promise<ProductItem | null> {
   const barcode = sanitizeBarcode(rawBarcode);
   if (!uid || !barcode) return null;
-  const path = `users/${uid}/products/${barcode}`;
-  try {
-    const snap = await getDoc(doc(db, 'users', uid, 'products', barcode));
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    const fallbackUnit = Number(data.unitPrice ?? 0);
-    return {
-      id: snap.id,
-      ownerId: String(data.ownerId ?? uid),
-      barcode: String(data.barcode ?? barcode),
-      name: String(data.name ?? ''),
-      brand: String(data.brand ?? ''),
-      category: String(data.category ?? '기타'),
-      spec: String(data.spec ?? ''),
-      unitPrice: fallbackUnit,
-      purchasePrice: Number(data.purchasePrice ?? fallbackUnit),
-      supplier: String(data.supplier ?? ''),
-      salePrice: Number(data.salePrice ?? fallbackUnit),
-      customer: String(data.customer ?? ''),
-      currency: 'KRW',
-      source: (data.source as LookupSourceType) || 'custom',
-      createdAt: data.createdAt,
-      updatedAt: data.updatedAt,
-    };
-  } catch (error) {
-    handleFirestoreError(error, OperationType.GET, path);
+  const candidates = getBarcodeLookupCandidates(barcode);
+  for (const candidate of candidates) {
+    const path = `users/${uid}/products/${candidate}`;
+    try {
+      const snap = await getDoc(doc(db, 'users', uid, 'products', candidate));
+      if (!snap.exists()) continue;
+      const data = snap.data();
+      const fallbackUnit = Number(data.unitPrice ?? 0);
+      return {
+        id: snap.id,
+        ownerId: String(data.ownerId ?? uid),
+        barcode: String(data.barcode ?? candidate),
+        name: String(data.name ?? ''),
+        brand: String(data.brand ?? ''),
+        category: String(data.category ?? '기타'),
+        spec: String(data.spec ?? ''),
+        unitPrice: fallbackUnit,
+        purchasePrice: Number(data.purchasePrice ?? fallbackUnit),
+        supplier: String(data.supplier ?? ''),
+        salePrice: Number(data.salePrice ?? fallbackUnit),
+        customer: String(data.customer ?? ''),
+        currency: 'KRW',
+        source: (data.source as LookupSourceType) || 'custom',
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt,
+      };
+    } catch (error) {
+      handleFirestoreError(error, OperationType.GET, path);
+    }
   }
+  return null;
 }
 
 export function subscribeLedgerEntries(

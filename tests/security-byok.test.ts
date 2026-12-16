@@ -16,6 +16,11 @@ import {
   verifyAiBackendCapabilities,
 } from '../src/services/aiBackendClient.ts';
 import { analyzeProductPhoto, lookupProductByBarcode } from '../src/services/barcodeService.ts';
+import {
+  FORMAT_UPC_A,
+  getBarcodeLookupCandidates,
+  normalizeScannedBarcode,
+} from '../src/services/barcodeNormalizer.ts';
 
 const FAKE_USER_KEY_A = 'TEST_SYNTHETIC_GEMINI_KEY_ALICE_0001';
 const FAKE_USER_KEY_B = 'TEST_SYNTHETIC_GEMINI_KEY_BOB_0002';
@@ -379,3 +384,20 @@ test('Client never sends key to GitHub Pages static host or unverified backend, 
   assert.equal(freeResult.name, '신라면');
   assert.equal(freeResult.source, 'openfoodfacts');
 });
+
+test('Barcode normalizer restores leading zero when UPC-A omits EAN-13 leading 0', () => {
+  // 0 013227318162 scanned as UPC-A (12 digits: 013227318162) -> 0013227318162
+  assert.equal(normalizeScannedBarcode('013227318162', FORMAT_UPC_A), '0013227318162');
+  // Manual spaced entry "0 013227318162"
+  assert.equal(normalizeScannedBarcode('0 013227318162'), '0013227318162');
+  // Already 13-digit EAN-13 stays unchanged
+  assert.equal(normalizeScannedBarcode('0013227318162', 9), '0013227318162');
+  // Non-UPC-A 12-digit barcode (e.g., CODE_128 = 5) is NOT prefixed with 0
+  assert.equal(normalizeScannedBarcode('013227318162', 5), '013227318162');
+  // Lookup candidates cover both 13-digit and 12-digit forms
+  assert.deepEqual(getBarcodeLookupCandidates('0013227318162'), [
+    '0013227318162',
+    '013227318162',
+  ]);
+});
+
